@@ -1,0 +1,109 @@
+"""Evaluation metrics, cost/Pareto statistics, and 4-category error taxonomy.
+
+Track B (Efe) owns plotting (accuracy-vs-cost Pareto curves) and manual HR-Bench audits.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any
+
+from look_closer.types import BBox
+
+
+def load_results_jsonl(path: str | Path) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    with Path(path).resolve().open("r", encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if line:
+                records.append(json.loads(line))
+    return records
+
+
+def classify_error(record: dict[str, Any], coverage_threshold: float = 0.5) -> str:
+    """Classify an incorrect run into one of the 4 error taxonomy buckets.
+
+    Categories:
+    - "correct": prediction matches ground truth
+    - "search": target GT box was never zoomed/covered by any non-full crop
+    - "verifier": detector rejected/missed a correct intermediate or had zero detections
+    - "stopping": stopped early (without zooming) or exhausted budget without confident stop
+    - "perception": target region was visited, yet the VLM misread the answer
+    - "needs_manual_audit": GT bbox unavailable (e.g. HR-Bench) and no obvious stop/tool error
+    """
+    if record.get("correct"):
+        return "correct"
+
+    steps = record.get("steps") or []
+    visited = [BBox.from_list(b) for b in record.get("visited_regions", [])]
+    zoomed_crops = [b for b in visited if b.area() < 0.99]
+    stop_reason = str(record.get("stop_reason", ""))
+
+    # Verifier/tool failure: detector was queried or gated an answer and returned empty.
+    verifier_rejected = any(
+        "unverified_entities" in str(s.get("verifier_note", ""))
+        or "no_detector_confirmation" in str(s.get("verifier_note", ""))
+        for s in steps
+    )
+
+    gt_raw = record.get("gt_bbox")
+    if gt_raw is not None:
+        gt_box = BBox.from_list(gt_raw)
+        hit = any(crop.intersection_over_target(gt_box) >= coverage_threshold for crop in zoomed_crops)
+        if not hit:
+            if not zoomed_crops and stop_reason != "forced_at_budget":
+                return "stopping"
+            return "search"
+        if verifier_rejected:
+            return "verifier"
+        if stop_reason == "forced_at_budget":
+            return "stopping"
+        return "perception"
+
+    # Without GT boxes (HR-Bench), flag clear structural failures; audit rest manually.
+    if verifier_rejected:
+        return "verifier"
+    if not zoomed_crops or stop_reason == "forced_at_budget":
+        return "stopping"
+    return "needs_manual_audit"
+
+
+def summarize_results(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compute overall accuracy, per-dataset breakdown, cost metrics, and error counts."""
+    n = len(records)
+    if n == 0:
+        return {"count": 0, "accuracy": 0.0}
+
+    correct = sum(1 for r in records if r.get("correct"))
+    total_calls = sum(int(r.get("vlm_calls", 0)) for r in records)
+    total_in = sum(int(r.get("input_tokens", 0)) for r in records)
+    total_out = sum(int(r.get("output_tokens", 0)) for r in records)
+    total_time = sum(float(r.get("wall_time_s", 0.0)) for r in records)
+    total_cost = sum(float(r.get("cost_usd", 0.0)) for r in records)
+
+    by_dataset: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    errors = Counter()
+    for r in records:
+        by_dataset[str(r.get("dataset", "unknown"))].append(r)
+        if not r.get("correct"):
+            errors[classify_error(r)] += 1
+
+    dataset_acc = {
+        ds: round(sum(1 for x in items if x.get("correct")) / len(items), 4)
+        for ds, items in sorted(by_dataset.items())
+    }
+
+    return {
+        "count": n,
+        "accuracy": round(correct / n, 4),
+        "accuracy_by_dataset": dataset_acc,
+        "mean_vlm_calls": round(total_calls / n, 3),
+        "mean_input_tokens": round(total_in / n, 1),
+        "mean_output_tokens": round(total_out / n, 1),
+        "mean_wall_time_s": round(total_time / n, 3),
+        "total_cost_usd": round(total_cost, 6),
+        "error_breakdown": dict(errors),
+    }

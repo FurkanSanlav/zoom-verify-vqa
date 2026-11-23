@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "look-closer"
+version = "0.1.0"
+description = "Budget-Aware Agentic Visual Search in High-Resolution Images (AID 401)"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+    { name = "Furkan" },
+    { name = "Efe" },
+]
+dependencies = [
+    "pyyaml>=6.0",
+    "pillow>=10.0",
+    "openai>=1.40.0",
+    "python-dotenv>=1.0.0",
+    "tqdm>=4.66.0",
+]
+
+[project.optional-dependencies]
+vision = [
+    "torch>=2.2.0",
+    "transformers>=4.45.0",
+    "datasets>=2.20.0",
+    "accelerate>=0.34.0",
+]
+demo = [
+    "gradio>=5.0.0",
+    "matplotlib>=3.8.0",
+]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.6.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

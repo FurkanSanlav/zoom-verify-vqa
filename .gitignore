@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Secrets & local env
+.env
+.env.local
+*.key
+
+# Data, caches, and run artifacts (keep repo lightweight)
+data/
+cache/
+outputs/
+logs/
+*.jsonl
+*.sqlite
+*.db
+
+# Notebooks & OS
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,127 @@
+"""Dataset loaders for V* Bench & HR-Bench 4K/8K with deterministic dev/test splitting.
+
+Track B (Efe) owns Hugging Face download verification and dataset-specific field mapping.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+from collections import defaultdict
+from pathlib import Path
+
+from look_closer.types import BBox, Sample
+
+
+def stratified_dev_test_split(
+    samples: list[Sample],
+    dev_size: int,
+    seed: int = 42,
+) -> tuple[list[Sample], list[Sample]]:
+    """Deterministically partition samples into held-out dev and test splits by (dataset, category)."""
+    if dev_size <= 0 or not samples:
+        return [], [
+            Sample(**{**s.__dict__, "split": "test"}) for s in samples
+        ]
+
+    rng = random.Random(seed)
+    buckets: dict[tuple[str, str], list[Sample]] = defaultdict(list)
+    for s in samples:
+        buckets[(s.dataset, s.category)].append(s)
+
+    total = len(samples)
+    dev_samples: list[Sample] = []
+    test_samples: list[Sample] = []
+
+    for key in sorted(buckets):
+        items = list(buckets[key])
+        rng.shuffle(items)
+        take = max(1, int(round(dev_size * (len(items) / total))))
+        take = min(take, max(0, len(items) - 1))
+        for s in items[:take]:
+            dev_samples.append(Sample(**{**s.__dict__, "split": "dev"}))
+        for s in items[take:]:
+            test_samples.append(Sample(**{**s.__dict__, "split": "test"}))
+
+    # Trim or top-up dev split cleanly if rounding drifted from `dev_size`.
+    if len(dev_samples) > dev_size:
+        overflow = dev_samples[dev_size:]
+        dev_samples = dev_samples[:dev_size]
+        test_samples.extend(Sample(**{**s.__dict__, "split": "test"}) for s in overflow)
+
+    return dev_samples, test_samples
+
+
+def load_jsonl_manifest(manifest_path: str | Path) -> list[Sample]:
+    """Load pre-normalized samples from a local JSONL manifest."""
+    path = Path(manifest_path).resolve()
+    samples: list[Sample] = []
+    with path.open("r", encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            gt_raw = row.get("gt_bbox")
+            samples.append(
+                Sample(
+                    sample_id=str(row["sample_id"]),
+                    dataset=str(row["dataset"]),
+                    split=str(row.get("split", "test")),
+                    image_path=str(row["image_path"]),
+                    question=str(row["question"]),
+                    options={str(k).upper(): str(v) for k, v in row["options"].items()},
+                    answer=str(row["answer"]).strip().upper(),
+                    category=str(row.get("category", "")),
+                    gt_bbox=BBox.from_list(gt_raw) if gt_raw is not None else None,
+                )
+            )
+    return samples
+
+
+def save_jsonl_manifest(samples: list[Sample], manifest_path: str | Path) -> None:
+    """Persist normalized samples (including dev/test split labels) to JSONL."""
+    path = Path(manifest_path).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as fh:
+        for s in samples:
+            rec = {
+                "sample_id": s.sample_id,
+                "dataset": s.dataset,
+                "split": s.split,
+                "image_path": s.image_path,
+                "question": s.question,
+                "options": s.options,
+                "answer": s.answer,
+                "category": s.category,
+                "gt_bbox": s.gt_bbox.to_list() if s.gt_bbox else None,
+            }
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def load_dataset_split(
+    *,
+    data_dir: str | Path,
+    split: str = "test",
+    datasets: list[str] | None = None,
+    limit: int | None = None,
+) -> list[Sample]:
+    """Load dev or test samples from `<data_dir>/manifest.jsonl`.
+
+    Week 1 task (Track B / Efe): populate `data/manifest.jsonl` from Hugging Face
+    (`craigwu/vstar_bench` and `DreamMr/HR-Bench`) and lock the stratified split.
+    """
+    manifest = Path(data_dir).resolve() / "manifest.jsonl"
+    if not manifest.is_file():
+        raise FileNotFoundError(
+            f"Dataset manifest not found at {manifest}. "
+            "Prepare V* Bench & HR-Bench into data/manifest.jsonl first (see docs/INTERFACES.md)."
+        )
+    all_samples = load_jsonl_manifest(manifest)
+    allowed = set(datasets) if datasets else None
+    filtered = [
+        s
+        for s in all_samples
+        if s.split == split and (allowed is None or s.dataset in allowed)
+    ]
+    return filtered[:limit] if limit is not None else filtered

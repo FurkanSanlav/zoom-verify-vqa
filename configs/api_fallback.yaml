@@ -1,0 +1,48 @@
+# 2-line swap to hosted OpenAI-compatible API for fast prototyping or Week 6 live demo.
+# Set VLM_API_KEY in your local .env before running.
+
+seed: 42
+
+vlm:
+  base_url: "https://openrouter.ai/api/v1"
+  api_key_env: "VLM_API_KEY"
+  model: "qwen/qwen3-vl-8b-instruct"
+  temperature: 0.0
+  max_tokens: 256
+  timeout_s: 60.0
+  max_retries: 3
+  cost_per_1m_input_tokens: 0.25
+  cost_per_1m_output_tokens: 0.75
+  spend_cap_usd: 10.0
+
+image:
+  overview_max_side: 512
+  crop_max_side: 1024
+  grid_size: 3
+  cell_overlap: 0.15
+  jpeg_quality: 90
+
+detector:
+  backend: "owlv2"
+  model_id: "google/owlv2-base-patch16-ensemble"
+  device: "auto"
+  score_threshold: 0.25
+
+agent:
+  step_budget: 4
+  confidence_threshold: 0.80
+  use_detector_verifier: true
+  use_confidence_stop: true
+  max_pinned_crops: 3
+
+data:
+  datasets:
+    - "vstar_bench"
+    - "hr_bench_4k"
+    - "hr_bench_8k"
+  dev_split_size: 80
+  data_dir: "data"
+
+paths:
+  cache_dir: "cache/vlm_responses"
+  output_dir: "outputs"

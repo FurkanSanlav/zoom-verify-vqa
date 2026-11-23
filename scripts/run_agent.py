@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Run the budget-aware visual search agent (supports K sweep & ablation flags)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from look_closer.agent import VisualSearchAgent
+from look_closer.cache import DiskResponseCache
+from look_closer.config import load_config
+from look_closer.data import load_dataset_split
+from look_closer.detector import build_detector
+from look_closer.vlm_client import OpenAICompatibleVLMClient
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run Look Closer agent on a benchmark split.")
+    parser.add_argument("--config", default="configs/default.yaml")
+    parser.add_argument("--split", choices=["dev", "test"], default="test")
+    parser.add_argument("--step-budget", type=int, default=None, help="Override step budget K")
+    parser.add_argument("--no-detector", action="store_true", help="Ablation: disable detector")
+    parser.add_argument(
+        "--no-confidence-stop",
+        action="store_true",
+        help="Ablation: disable confidence threshold stop",
+    )
+    parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--output", default=None)
+    args = parser.parse_args()
+
+    cfg = load_config(args.config)
+    if args.step_budget is not None:
+        cfg.agent.step_budget = args.step_budget
+    if args.no_detector:
+        cfg.agent.use_detector_verifier = False
+    if args.no_confidence_stop:
+        cfg.agent.use_confidence_stop = False
+
+    arm_parts = [f"agent_k{cfg.agent.step_budget}"]
+    if not cfg.agent.use_detector_verifier:
+        arm_parts.append("nodet")
+    if not cfg.agent.use_confidence_stop:
+        arm_parts.append("noconf")
+    arm_name = "_".join(arm_parts)
+
+    samples = load_dataset_split(
+        data_dir=cfg.data.data_dir,
+        split=args.split,
+        datasets=cfg.data.datasets,
+        limit=args.limit,
+    )
+    cache = DiskResponseCache(cfg.paths.cache_dir)
+    vlm = OpenAICompatibleVLMClient(cfg.vlm, cache=cache)
+    detector = build_detector(cfg.detector) if cfg.agent.use_detector_verifier else None
+    agent = VisualSearchAgent(cfg=cfg, vlm=vlm, detector=detector)
+
+    out_path = (
+        Path(args.output)
+        if args.output
+        else Path(cfg.paths.output_dir) / f"{arm_name}_{args.split}.jsonl"
+    )
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with out_path.open("w", encoding="utf-8") as fh:
+        for sample in samples:
+            result = agent.run(sample, arm=arm_name)
+            fh.write(json.dumps(result.to_dict(), ensure_ascii=False) + "\n")
+            fh.flush()
+
+    print(f"Saved {len(samples)} results for {arm_name} to {out_path}")
+
+
+if __name__ == "__main__":
+    main()
