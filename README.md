@@ -42,7 +42,16 @@ cp .env.example .env
 # Edit .env with your VLM_API_KEY (or keep EMPTY for local/Kaggle vLLM)
 ```
 
-*(For core-only install without PyTorch/Gradio yet, run `uv sync --extra dev`. On Kaggle, use `pip install -r requirements.txt && pip install -e .`.)*
+*(For core-only install without PyTorch/Gradio yet, run `uv sync --extra dev`.)*
+
+### Kaggle Setup (`T4 x2`, $0)
+
+```bash
+pip install -e ".[vision]"
+pip install vllm
+```
+
+See [`docs/INTERFACES.md`](docs/INTERFACES.md) for the full `vLLM` `fp16` launch command and session checkpointing steps.
 
 Run the offline unit tests (requires no GPU or API key):
 

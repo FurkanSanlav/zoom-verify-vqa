@@ -39,7 +39,7 @@ class OpenAICompatibleVLMClient:
         except ImportError as exc:
             raise ImportError(
                 "The 'openai' package is required. Install dependencies via: "
-                ".venv/bin/pip install -r requirements.txt"
+                "uv sync --all-extras"
             ) from exc
         api_key = self.cfg.resolve_api_key()
         self._client = OpenAI(

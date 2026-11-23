@@ -65,7 +65,7 @@ class OWLv2Detector:
         except ImportError as exc:
             raise ImportError(
                 "torch and transformers are required for OWLv2Detector. Install via: "
-                ".venv/bin/pip install -r requirements.txt"
+                "uv sync --all-extras"
             ) from exc
 
         if self.device_pref == "auto":
@@ -140,7 +140,7 @@ class GroundingDINODetector:
         except ImportError as exc:
             raise ImportError(
                 "torch and transformers are required for GroundingDINODetector. Install via: "
-                ".venv/bin/pip install -r requirements.txt"
+                "uv sync --all-extras"
             ) from exc
 
         if self.device_pref == "auto":

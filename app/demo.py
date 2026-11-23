@@ -36,7 +36,7 @@ def build_demo(config_path: str):
     except ImportError as exc:
         raise ImportError(
             "gradio and pillow are required to launch the demo. Install via: "
-            ".venv/bin/pip install -r requirements.txt"
+            "uv sync --all-extras"
         ) from exc
 
     cfg = load_config(config_path)

@@ -33,7 +33,11 @@ Every detector implements `BaseDetector.detect(image, phrase, score_threshold) -
 ## 2. Running Batch Sweeps on Kaggle (`T4 x2`, $0)
 
 1. Enable **Accelerator: GPU T4 x2** and **Internet: On** on a phone-verified Kaggle account (~30 hrs/week each → ~60 hrs/week total).
-2. Clone this repo and install dependencies (`pip install -e .` + `vllm`).
+2. Clone this repo and install dependencies directly from `pyproject.toml` (Kaggle already provides CUDA `torch`, so `pip` won't reinstall it if it satisfies `>=2.2.0`):
+   ```bash
+   pip install -e ".[vision]"
+   pip install vllm
+   ```
 3. Launch `vLLM` locally inside the Kaggle session in **`float16`** (T4 does not support native `bfloat16`):
    ```bash
    python -m vllm.entrypoints.openai.api_server \

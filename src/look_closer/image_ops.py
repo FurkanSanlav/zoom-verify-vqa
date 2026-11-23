@@ -77,7 +77,7 @@ def _require_pil():
     except ImportError as exc:
         raise ImportError(
             "Pillow is required for image operations. Install dependencies via: "
-            ".venv/bin/pip install -r requirements.txt"
+            "uv sync --all-extras"
         ) from exc
     return Image, ImageDraw
 
