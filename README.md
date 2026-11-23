@@ -34,39 +34,38 @@ See the full Week 1 proposal in [`Look Closer Budget-Aware Agentic Visual Search
 └── tests/                     # Unit tests (runnable offline with stdlib unittest or pytest)
 ```
 
-## Quick Start (Local Development)
+## Quick Start (Local Development with `uv`)
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/pip install -e .
-
+uv sync --all-extras
 cp .env.example .env
 # Edit .env with your VLM_API_KEY (or keep EMPTY for local/Kaggle vLLM)
 ```
 
+*(For core-only install without PyTorch/Gradio yet, run `uv sync --extra dev`. On Kaggle, use `pip install -r requirements.txt && pip install -e .`.)*
+
 Run the offline unit tests (requires no GPU or API key):
 
 ```bash
+uv run pytest
+# or without uv/pytest:
 PYTHONPATH=src python3 -m unittest discover -s tests -v
-# or inside .venv:
-.venv/bin/pytest
 ```
 
 ## Running Experiments
 
 ```bash
 # 1. Single-pass baseline (same 1024 px local downscale cap as agent)
-.venv/bin/python scripts/run_baseline.py --config configs/default.yaml --mode single_pass --split test
+uv run python scripts/run_baseline.py --config configs/default.yaml --mode single_pass --split test
 
 # 2. Fixed-tiling control (2x2 quadrants, no search decisions)
-.venv/bin/python scripts/run_baseline.py --config configs/default.yaml --mode fixed_tiling --split test
+uv run python scripts/run_baseline.py --config configs/default.yaml --mode fixed_tiling --split test
 
 # 3. Budget-aware agent (override K or ablations via CLI flags)
-.venv/bin/python scripts/run_agent.py --config configs/default.yaml --split test --step-budget 4
+uv run python scripts/run_agent.py --config configs/default.yaml --split test --step-budget 4
 
 # 4. Evaluate JSONL results
-.venv/bin/python scripts/evaluate.py --results outputs/agent_k4.jsonl
+uv run python scripts/evaluate.py --results outputs/agent_k4.jsonl
 ```
 
 To switch from Kaggle `vLLM` to the hosted API fallback, pass `--config configs/api_fallback.yaml`.

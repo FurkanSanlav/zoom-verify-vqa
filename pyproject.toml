@@ -36,6 +36,9 @@ dev = [
     "ruff>=0.6.0",
 ]
 
+[tool.uv]
+managed = true
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
