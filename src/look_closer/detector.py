@@ -1,6 +1,6 @@
 """Open-vocabulary detector wrappers (OWLv2 / Grounding DINO) and offline StubDetector.
 
-Track B (Efe) owns model selection, threshold calibration, and GPU optimization here.
+Track B owns model selection, threshold calibration, and GPU optimization here.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ class StubDetector:
     def __init__(self, responses: dict[str, list[Detection]] | None = None) -> None:
         self.responses = responses or {}
         self.calls: list[str] = []
+
 
     def detect(
         self,
@@ -57,6 +58,7 @@ class OWLv2Detector:
         self._device = None
 
     def _load(self) -> None:
+        # Reuse the loaded model across detection calls.
         if self._model is not None:
             return
         try:
@@ -85,17 +87,21 @@ class OWLv2Detector:
         phrase: str,
         score_threshold: float | None = None,
     ) -> list[Detection]:
+        # Skip model loading when no target is provided.
+        query = phrase.strip()
+        
+        if not query:
+            return []
+
         self._load()
         import torch
 
         thresh = self.score_threshold if score_threshold is None else score_threshold
-        query = phrase.strip()
-        if not query:
-            return []
-
         inputs = self._processor(text=[[query]], images=image, return_tensors="pt").to(
             self._device
         )
+        
+        # Disable gradient tracking during inference.
         with torch.no_grad():
             outputs = self._model(**inputs)
 
@@ -106,11 +112,14 @@ class OWLv2Detector:
             threshold=thresh,
         )[0]
 
-        detections: list[Detection] = []
+        detections = []
+        
         w, h = float(image.width), float(image.height)
         for box, score in zip(results["boxes"].tolist(), results["scores"].tolist()):
+            # Convert pixel coordinates into normalized [0, 1] coordinates.
             norm_box = BBox(box[0] / w, box[1] / h, box[2] / w, box[3] / h).clamp()
             detections.append(Detection(label=query, score=float(score), bbox=norm_box))
+            
         detections.sort(key=lambda d: d.score, reverse=True)
         return detections
 
@@ -132,6 +141,7 @@ class GroundingDINODetector:
         self._device = None
 
     def _load(self) -> None:
+        # Reuse the loaded model across detection calls.
         if self._model is not None:
             return
         try:
@@ -160,13 +170,17 @@ class GroundingDINODetector:
         phrase: str,
         score_threshold: float | None = None,
     ) -> list[Detection]:
+        # Skip model loading when no target is provided.
+        query = phrase.strip().lower()
+        if not query:
+            return []
+        
         self._load()
         import torch
 
         thresh = self.score_threshold if score_threshold is None else score_threshold
-        query = phrase.strip().lower()
-        if not query:
-            return []
+        
+        # Grounding DINO expects text queries ending with a period.
         if not query.endswith("."):
             query = f"{query}."
 
@@ -179,10 +193,10 @@ class GroundingDINODetector:
             inputs.input_ids,
             threshold=thresh,
             text_threshold=thresh,
-            target_sizes=[(image.height, image.width)],
+            target_sizes=[(image.height, image.width)],  # H, W order
         )[0]
 
-        detections: list[Detection] = []
+        detections = []
         w, h = float(image.width), float(image.height)
         for box, score in zip(results["boxes"].tolist(), results["scores"].tolist()):
             norm_box = BBox(box[0] / w, box[1] / h, box[2] / w, box[3] / h).clamp()
@@ -195,8 +209,9 @@ class GroundingDINODetector:
 
 def build_detector(cfg: DetectorConfig) -> BaseDetector:
     """Instantiate the configured open-vocabulary detector backend."""
+    
     backend = cfg.backend.lower()
-    if backend == "stub":
+    if backend == "stub": 
         return StubDetector()
     if backend == "owlv2":
         return OWLv2Detector(
@@ -211,3 +226,4 @@ def build_detector(cfg: DetectorConfig) -> BaseDetector:
             score_threshold=cfg.score_threshold,
         )
     raise ValueError(f"Unknown detector backend: '{cfg.backend}'")
+

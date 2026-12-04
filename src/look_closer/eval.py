@@ -1,6 +1,6 @@
-"""Evaluation metrics, cost/Pareto statistics, and 4-category error taxonomy.
-
-Track B (Efe) owns plotting (accuracy-vs-cost Pareto curves) and manual HR-Bench audits.
+"""
+Evaluation metrics, cost/Pareto statistics, and 4-category error taxonomy.
+Pathfinder B owns plotting (accuracy-vs-cost Pareto curves) and manual HR-Bench audits.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from look_closer.types import BBox
 
 
 def load_results_jsonl(path: str | Path) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
+    records = []
     with Path(path).resolve().open("r", encoding="utf-8") as fh:
         for line in fh:
             line = line.strip()
@@ -23,7 +23,7 @@ def load_results_jsonl(path: str | Path) -> list[dict[str, Any]]:
     return records
 
 
-def classify_error(record: dict[str, Any], coverage_threshold: float = 0.5) -> str:
+def classify_error(record: dict[str, Any], coverage_threshold = 0.5) -> str:
     """Classify an incorrect run into one of the 4 error taxonomy buckets.
 
     Categories:
@@ -39,6 +39,7 @@ def classify_error(record: dict[str, Any], coverage_threshold: float = 0.5) -> s
 
     steps = record.get("steps") or []
     visited = [BBox.from_list(b) for b in record.get("visited_regions", [])]
+    # Exclude the full image when evaluating targeted search.
     zoomed_crops = [b for b in visited if b.area() < 0.99]
     stop_reason = str(record.get("stop_reason", ""))
 
@@ -73,6 +74,7 @@ def classify_error(record: dict[str, Any], coverage_threshold: float = 0.5) -> s
 
 def summarize_results(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Compute overall accuracy, per-dataset breakdown, cost metrics, and error counts."""
+    
     n = len(records)
     if n == 0:
         return {"count": 0, "accuracy": 0.0}
@@ -84,7 +86,7 @@ def summarize_results(records: list[dict[str, Any]]) -> dict[str, Any]:
     total_time = sum(float(r.get("wall_time_s", 0.0)) for r in records)
     total_cost = sum(float(r.get("cost_usd", 0.0)) for r in records)
 
-    by_dataset: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_dataset = defaultdict(list)
     errors = Counter()
     for r in records:
         by_dataset[str(r.get("dataset", "unknown"))].append(r)
@@ -107,3 +109,28 @@ def summarize_results(records: list[dict[str, Any]]) -> dict[str, Any]:
         "total_cost_usd": round(total_cost, 6),
         "error_breakdown": dict(errors),
     }
+
+
+def pareto_frontier(summaries):
+    """Identify non-dominated runs in terms of accuracy and input token cost."""
+
+    frontier = []
+
+    for run in summaries:
+        # A run is dominated if another performs at least as well on both
+        # metrics and strictly better on at least one.
+        dominated = any(
+            other["accuracy"] >= run["accuracy"]
+            and other["mean_input_tokens"] <= run["mean_input_tokens"]
+            and (
+                other["accuracy"] > run["accuracy"]
+                or other["mean_input_tokens"] < run["mean_input_tokens"]
+            )
+            for other in summaries
+        )
+
+        if not dominated:
+            frontier.append(run)
+
+    return sorted(frontier, key=lambda run: run["mean_input_tokens"])
+
