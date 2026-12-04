@@ -34,6 +34,8 @@ class TestEvalAndData(unittest.TestCase):
 
 
     def test_error_taxonomy_classifies_four_modes(self) -> None:
+        """Test error classification using four synthetic failure scenarios."""
+        
         search_err = {
             "correct": False,
             "gt_bbox": [0.8, 0.8, 0.9, 0.9],
@@ -106,6 +108,7 @@ class TestEvalAndData(unittest.TestCase):
 def test_pareto_frontier():
     """Verify that dominated experimental configurations are excluded."""
 
+    # Fixed tiling and K=8 are dominated by cheaper alternatives.
     runs = [
         {"arm": "single_pass", "accuracy": 0.6, "mean_input_tokens": 100},
         {"arm": "fixed_tiling", "accuracy": 0.6, "mean_input_tokens": 200},

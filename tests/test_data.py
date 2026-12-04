@@ -32,7 +32,6 @@ def test_stratified_split_exact_size():
         seed=42,
     )
 
-    # Verify that the requested split sizes are preserved.
     assert len(dev) == 4
     assert len(test) == 11
 
@@ -69,6 +68,7 @@ def test_grouped_split_prevents_leakage():
         seed=42,
     )
 
+    # A 25% dev ratio should select one complete question group.
     assert len(dev) == 3
     assert len(test) == 9
 

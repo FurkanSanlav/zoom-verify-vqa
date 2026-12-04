@@ -17,8 +17,8 @@ from dataclasses import replace
 def stratified_dev_test_split(
     samples: list[Sample],
     dev_size: int,
-    seed: int = 42,
-) -> tuple[list[Sample], list[Sample]]:
+    seed: int = 42
+    ) -> tuple[list[Sample], list[Sample]]:
     """Deterministic seperation of samples into held-out dev and test splits by (dataset, category)."""
     
     # Check if OK: positive /\ not empty
@@ -30,7 +30,7 @@ def stratified_dev_test_split(
     rng = random.Random(seed)
     
     # Group samples by dataset and category to preserve their distribution.
-    buckets: dict[tuple[str, str], list[Sample]] = defaultdict(list)
+    buckets = defaultdict(list)
     
     for s in samples:
         buckets[(s.dataset, s.category)].append(s)
@@ -73,8 +73,8 @@ def stratified_dev_test_split(
         )
         counts[key] -= 1
 
-    dev_samples: list[Sample] = []
-    test_samples: list[Sample] = []
+    dev_samples = []
+    test_samples = []
 
     # Shuffle each group deterministically and apply its final allocation.
     for key in keys:
@@ -102,7 +102,7 @@ def grouped_dev_test_split(samples, dev_ratio=0.2, seed=42):
     # Union-Find with path compression for identifying connected samples.
     def root(i):
         while parent[i] != i:
-            parent[i] = parent[parent[i]]
+            parent[i] = parent[parent[i]] # Path halving
             i = parent[i]
         return i
 
@@ -142,7 +142,7 @@ def grouped_dev_test_split(samples, dev_ratio=0.2, seed=42):
 
     dev_groups, _ = stratified_dev_test_split(
         representatives,
-        round(len(groups) * dev_ratio),
+        round(len(groups) * dev_ratio),  # Group count, not sample count
         seed
     )
 

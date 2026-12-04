@@ -8,6 +8,8 @@ from look_closer.verifier import EvidenceVerifier
 
 @pytest.fixture
 def state():
+    """Create a fresh agent state for each test."""
+    
     sample = Sample(
         "s1", "synthetic", "dev", "unused.jpg",
         "Question?", {"A": "Yes", "B": "No"}, "A"

@@ -1,4 +1,5 @@
-"""Prepare V* Bench and HR-Bench datasets into a common format, 
+"""
+Prepare V* Bench and HR-Bench datasets into a common format, 
 so agent will be fed with the same type of prompt.
 
 Usage:
@@ -36,6 +37,7 @@ def save_image(raw, dataset):
         }[image.format]
         image.verify()
 
+    # Use a content hash to avoid storing duplicate images.
     name = hashlib.sha256(raw).hexdigest() + "." + extension
     path = OUTPUT / "images" / dataset / name
 
@@ -90,6 +92,7 @@ def hr_sample(row, version) -> Sample:
     if answer not in options:
         raise ValueError("Invalid HR-Bench answer")
 
+    # HR-Bench stores images as Base64-encoded strings in TSV files.
     raw = base64.b64decode(row["image"], validate=True)
 
     return Sample(
@@ -104,7 +107,7 @@ def hr_sample(row, version) -> Sample:
     )
 
 
-def load_vstar(limit):
+def load_vstar(limit: int):
     with urlopen(VSTAR + "test_questions.jsonl", timeout=20) as response:
         rows = [json.loads(line) for line in islice(response, limit)]
 
@@ -114,7 +117,7 @@ def load_vstar(limit):
 
 
 def load_hr(version, limit):
-    csv.field_size_limit(64 * 1024 * 1024)
+    csv.field_size_limit(64 * 1024 * 1024) # 64 MiB per field
 
     with urlopen(HR + f"hr_bench_{version}.tsv", timeout=20) as response:
         with io.TextIOWrapper(response, encoding="utf-8-sig", newline="") as text:
@@ -147,7 +150,7 @@ def main():
         parser.error("--dev-ratio must be in [0, 1)")
 
     # Keep smoke samples separate from the full experiment dataset.
-    limit = None if args.all else args.limit
+    limit = None if args.all else args.limit 
     OUTPUT = args.output or Path("data" if args.all else "data/smoke")
 
     samples = []
@@ -164,7 +167,8 @@ def main():
         for sample in rows:
             samples.append(sample)
             print(name, sample.sample_id, "OK", flush=True)
-            
+    
+    # Keep related samples together to prevent data leakage.
     dev, test = grouped_dev_test_split(
         samples,
         args.dev_ratio,

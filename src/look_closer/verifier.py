@@ -45,7 +45,7 @@ class EvidenceVerifier:
         detector: BaseDetector | None) -> StopDecision:
         
         if self.cfg.use_confidence_stop:
-            conf_val = 0.0 if confidence is None else float(confidence)
+            conf_val = 0.0 if confidence is None else float(confidence)  # Missing confidence treated as zero
             if conf_val < self.cfg.confidence_threshold:
                 return StopDecision(
                     should_stop=False,
@@ -71,7 +71,7 @@ class EvidenceVerifier:
             return any(d.score >= self.detector_threshold for d in detections)
         
         entities = [e.strip().lower() for e in target_entities if e.strip()]
-        auto_dets: list[Detection] = []
+        auto_dets = []
 
         if not entities:
             # No explicit entity list: accept if any prior evidence crop had a confirmed hit.
@@ -93,13 +93,14 @@ class EvidenceVerifier:
                 auto_detections=[],
             )
 
-        missing: list[str] = []
+        missing = []
         for entity in entities:
             if confirmed_hit(state.detected_phrases.get(entity, [])):
                 continue
             
             # Auto-verify across accumulated evidence crops if not already detected.
             confirmed = False
+            # Check the most recent evidence crops first.
             for ev in reversed(state.evidence_crops):
                 if ev.crop_image is None:
                     continue

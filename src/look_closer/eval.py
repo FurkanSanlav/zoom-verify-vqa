@@ -14,7 +14,7 @@ from look_closer.types import BBox
 
 
 def load_results_jsonl(path: str | Path) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
+    records = []
     with Path(path).resolve().open("r", encoding="utf-8") as fh:
         for line in fh:
             line = line.strip()
@@ -39,6 +39,7 @@ def classify_error(record: dict[str, Any], coverage_threshold = 0.5) -> str:
 
     steps = record.get("steps") or []
     visited = [BBox.from_list(b) for b in record.get("visited_regions", [])]
+    # Exclude the full image when evaluating targeted search.
     zoomed_crops = [b for b in visited if b.area() < 0.99]
     stop_reason = str(record.get("stop_reason", ""))
 
@@ -85,7 +86,7 @@ def summarize_results(records: list[dict[str, Any]]) -> dict[str, Any]:
     total_time = sum(float(r.get("wall_time_s", 0.0)) for r in records)
     total_cost = sum(float(r.get("cost_usd", 0.0)) for r in records)
 
-    by_dataset: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_dataset = defaultdict(list)
     errors = Counter()
     for r in records:
         by_dataset[str(r.get("dataset", "unknown"))].append(r)
