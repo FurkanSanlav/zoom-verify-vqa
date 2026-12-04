@@ -25,6 +25,7 @@ image:
   jpeg_quality: 90
 
 detector:
+  # OWLv2 is our primary detector; Grounding DINO remains available as an alternative.
   backend: "owlv2" # "owlv2" | "grounding_dino" | "stub"
   model_id: "google/owlv2-base-patch16-ensemble"
   device: "auto" # "auto" | "cuda" | "cpu"
