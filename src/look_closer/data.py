@@ -30,24 +30,48 @@ def stratified_dev_test_split(
         buckets[(s.dataset, s.category)].append(s)
 
     total = len(samples)
+    keys = sorted(buckets)
+
+    capacity = {k: len(buckets[k]) - 1 for k in keys}
+    target = min(dev_size, sum(capacity.values()))
+
+    quota = {k: target * len(buckets[k]) / total for k in keys}
+
+    minimum = 1 if target >= sum(c > 0 for c in capacity.values()) else 0
+    lower = {k: min(minimum, capacity[k]) for k in keys}
+
+    counts = {
+        k: min(capacity[k], max(lower[k], int(quota[k])))
+        for k in keys
+    }
+
+    while sum(counts.values()) < target:
+        key = max(
+            (k for k in keys if counts[k] < capacity[k]),
+            key=lambda k: quota[k] - counts[k]
+        )
+        counts[key] += 1
+
+    while sum(counts.values()) > target:
+        key = max(
+            (k for k in keys if counts[k] > lower[k]),
+            key=lambda k: counts[k] - quota[k]
+        )
+        counts[key] -= 1
+
     dev_samples: list[Sample] = []
     test_samples: list[Sample] = []
 
-    for key in sorted(buckets):
+    for key in keys:
         items = list(buckets[key])
         rng.shuffle(items)
-        take = max(1, int(round(dev_size * (len(items) / total))))
-        take = min(take, max(0, len(items) - 1))
+        take = counts[key]
+
         for s in items[:take]:
             dev_samples.append(Sample(**{**s.__dict__, "split": "dev"}))
+
         for s in items[take:]:
             test_samples.append(Sample(**{**s.__dict__, "split": "test"}))
-
-    # Trim or top-up dev split cleanly if rounding drifted from `dev_size`.
-    if len(dev_samples) > dev_size:
-        overflow = dev_samples[dev_size:]
-        dev_samples = dev_samples[:dev_size]
-        test_samples.extend(Sample(**{**s.__dict__, "split": "test"}) for s in overflow)
 
     return dev_samples, test_samples
 
