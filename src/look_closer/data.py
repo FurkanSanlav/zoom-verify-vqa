@@ -11,6 +11,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from look_closer.types import BBox, Sample
+from dataclasses import replace
 
 
 def stratified_dev_test_split(
@@ -88,6 +89,73 @@ def stratified_dev_test_split(
             test_samples.append(Sample(**{**s.__dict__, "split": "test"}))
 
     return dev_samples, test_samples
+
+
+def grouped_dev_test_split(samples, dev_ratio=0.2, seed=42):
+    """Keep related samples together to prevent dev/test leakage."""
+
+    if not 0 <= dev_ratio < 1:
+        raise ValueError("Invalid dev ratio")
+
+    parent = list(range(len(samples)))
+
+    # Union-Find with path compression for identifying connected samples.
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    # oof, the name so cool
+    seen = {}
+
+    # Connect samples sharing an image or an HR-Bench question.
+    for i, s in enumerate(samples):
+        keys = [("image", s.image_path)]
+
+        if s.dataset in ("hr_bench_4k", "hr_bench_8k"):
+            keys.append(
+                ("hr_question", " ".join(s.question.casefold().split()))
+            )
+
+        for key in keys:
+            if key in seen:
+                parent[root(i)] = root(seen[key])
+            else:
+                seen[key] = i
+
+    groups = defaultdict(list)
+
+    for i, s in enumerate(samples):
+        groups[root(i)].append(s)
+
+    # Use one representative per group for stratified splitting.
+    representatives = [
+        replace(
+            group[0],
+            dataset="hr_bench"
+            if group[0].dataset in ("hr_bench_4k", "hr_bench_8k")
+            else group[0].dataset
+        )
+        for group in groups.values()
+    ]
+
+    dev_groups, _ = stratified_dev_test_split(
+        representatives,
+        round(len(groups) * dev_ratio),
+        seed
+    )
+
+    dev_ids = {s.sample_id for s in dev_groups}
+    dev, test = [], []
+
+    # Assign every member of a group to the same split.
+    for group in groups.values():
+        split = "dev" if group[0].sample_id in dev_ids else "test"
+        destination = dev if split == "dev" else test
+        destination.extend(replace(s, split=split) for s in group)
+
+    return dev, test
 
 
 def load_jsonl_manifest(manifest_path: str | Path) -> list[Sample]:

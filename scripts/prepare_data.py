@@ -2,7 +2,7 @@
 so agent will be fed with the same type of prompt.
 
 Usage:
-    python -m scripts.prepare_data --limit 1 # up to 6 is allowed
+    python -m scripts.prepare_data --limit n: int
 """
 
 import argparse
@@ -18,7 +18,7 @@ from urllib.parse import quote
 from urllib.request import urlopen
 
 from PIL import Image
-from look_closer.data import save_jsonl_manifest
+from look_closer.data import save_jsonl_manifest, grouped_dev_test_split
 from look_closer.types import Sample
 
 
@@ -64,7 +64,8 @@ def vstar_sample(row, raw) -> Sample:
 
     answer = row["label"].strip().upper()
 
-    if set(options) != set("ABCD") or answer not in options:
+    # V* Bench contains both two-option and four-option questions.
+    if len(options) < 2 or answer not in options:
         raise ValueError("Invalid V* options or answer")
 
     return Sample(
@@ -124,19 +125,37 @@ def load_hr(version, limit):
 def main():
     """Prepare samples from both benchmarks and save them into a common manifest."""
     
+    global OUTPUT
     parser = argparse.ArgumentParser()
     
-    # for not it only supports limits(1,6) -> (3, 15)
-    # python -m scripts.prepare_data --limit 10 | ERROR 
-    parser.add_argument("--limit", type=int, default=2, choices=range(1, 6))
+    # --limit's range been removed
+    # Allow either limited sampling or full dataset preparation.
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--limit", type=int, default=2)
+    selection.add_argument("--all", action="store_true")
+
+    parser.add_argument("--dev-ratio", type=float, default=0.2)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--output", type=Path)
+    
     args = parser.parse_args()
+    
+    if args.limit <= 0:
+        parser.error("--limit must be positive")
+
+    if not 0 <= args.dev_ratio < 1:
+        parser.error("--dev-ratio must be in [0, 1)")
+
+    # Keep smoke samples separate from the full experiment dataset.
+    limit = None if args.all else args.limit
+    OUTPUT = args.output or Path("data" if args.all else "data/smoke")
 
     samples = []
 
     sources = [
-        ("V* Bench", load_vstar(args.limit)),
-        ("HR-Bench 4K", load_hr("4k", args.limit)),
-        ("HR-Bench 8K", load_hr("8k", args.limit))
+        ("V* Bench", load_vstar(limit)),
+        ("HR-Bench 4K", load_hr("4k", limit)),
+        ("HR-Bench 8K", load_hr("8k", limit))
     ]
 
     for name, rows in sources:
@@ -145,9 +164,18 @@ def main():
         for sample in rows:
             samples.append(sample)
             print(name, sample.sample_id, "OK", flush=True)
+            
+    dev, test = grouped_dev_test_split(
+        samples,
+        args.dev_ratio,
+        args.seed
+    )
+    
+    save_jsonl_manifest(dev + test, OUTPUT / "manifest.jsonl")
 
-    save_jsonl_manifest(samples, OUTPUT / "manifest.jsonl")
-    print(f"Saved {len(samples)} smoke samples")
+    print(f"Total samples: {len(samples)}")
+    print(f"Dev samples: {len(dev)}")
+    print(f"Test samples: {len(test)}")
 
 
 if __name__ == "__main__":
