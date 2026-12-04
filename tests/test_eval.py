@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 
 from look_closer.data import stratified_dev_test_split
-from look_closer.eval import classify_error, summarize_results
+from look_closer.eval import classify_error, summarize_results, pareto_frontier
 from look_closer.types import Sample
 
 
@@ -31,6 +31,7 @@ class TestEvalAndData(unittest.TestCase):
         self.assertEqual(len(dev1), 8)
         self.assertEqual(len(test1), 32)
         self.assertTrue(set(s.sample_id for s in dev1).isdisjoint(s.sample_id for s in test1))
+
 
     def test_error_taxonomy_classifies_four_modes(self) -> None:
         search_err = {
@@ -61,11 +62,11 @@ class TestEvalAndData(unittest.TestCase):
             "stop_reason": "accepted_without_detector_gate",
             "steps": [],
         }
-
         self.assertEqual(classify_error(search_err), "search")
         self.assertEqual(classify_error(perception_err), "perception")
         self.assertEqual(classify_error(verifier_err), "verifier")
         self.assertEqual(classify_error(stopping_err), "stopping")
+
 
     def test_summarize_results(self) -> None:
         records = [
@@ -102,5 +103,20 @@ class TestEvalAndData(unittest.TestCase):
         self.assertEqual(summary["error_breakdown"]["stopping"], 1)
 
 
+def test_pareto_frontier():
+    """Verify that dominated experimental configurations are excluded."""
+
+    runs = [
+        {"arm": "single_pass", "accuracy": 0.6, "mean_input_tokens": 100},
+        {"arm": "fixed_tiling", "accuracy": 0.6, "mean_input_tokens": 200},
+        {"arm": "agent_k4", "accuracy": 0.8, "mean_input_tokens": 200},
+        {"arm": "agent_k8", "accuracy": 0.8, "mean_input_tokens": 400},
+    ]
+
+    assert [r["arm"] for r in pareto_frontier(runs)] == [
+        "single_pass", "agent_k4"
+    ]
+    
+    
 if __name__ == "__main__":
     unittest.main()

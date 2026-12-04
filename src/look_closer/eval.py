@@ -1,6 +1,6 @@
-"""Evaluation metrics, cost/Pareto statistics, and 4-category error taxonomy.
-
-Track B (Efe) owns plotting (accuracy-vs-cost Pareto curves) and manual HR-Bench audits.
+"""
+Evaluation metrics, cost/Pareto statistics, and 4-category error taxonomy.
+Pathfinder B owns plotting (accuracy-vs-cost Pareto curves) and manual HR-Bench audits.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ def load_results_jsonl(path: str | Path) -> list[dict[str, Any]]:
     return records
 
 
-def classify_error(record: dict[str, Any], coverage_threshold: float = 0.5) -> str:
+def classify_error(record: dict[str, Any], coverage_threshold = 0.5) -> str:
     """Classify an incorrect run into one of the 4 error taxonomy buckets.
 
     Categories:
@@ -73,6 +73,7 @@ def classify_error(record: dict[str, Any], coverage_threshold: float = 0.5) -> s
 
 def summarize_results(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Compute overall accuracy, per-dataset breakdown, cost metrics, and error counts."""
+    
     n = len(records)
     if n == 0:
         return {"count": 0, "accuracy": 0.0}
@@ -107,3 +108,28 @@ def summarize_results(records: list[dict[str, Any]]) -> dict[str, Any]:
         "total_cost_usd": round(total_cost, 6),
         "error_breakdown": dict(errors),
     }
+
+
+def pareto_frontier(summaries):
+    """Identify non-dominated runs in terms of accuracy and input token cost."""
+
+    frontier = []
+
+    for run in summaries:
+        # A run is dominated if another performs at least as well on both
+        # metrics and strictly better on at least one.
+        dominated = any(
+            other["accuracy"] >= run["accuracy"]
+            and other["mean_input_tokens"] <= run["mean_input_tokens"]
+            and (
+                other["accuracy"] > run["accuracy"]
+                or other["mean_input_tokens"] < run["mean_input_tokens"]
+            )
+            for other in summaries
+        )
+
+        if not dominated:
+            frontier.append(run)
+
+    return sorted(frontier, key=lambda run: run["mean_input_tokens"])
+
