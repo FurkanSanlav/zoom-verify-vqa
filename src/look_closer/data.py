@@ -18,25 +18,34 @@ def stratified_dev_test_split(
     dev_size: int,
     seed: int = 42,
 ) -> tuple[list[Sample], list[Sample]]:
-    """Deterministically partition samples into held-out dev and test splits by (dataset, category)."""
+    """Deterministic seperation of samples into held-out dev and test splits by (dataset, category)."""
+    
+    # Check if OK: positive /\ not empty
     if dev_size <= 0 or not samples:
         return [], [
             Sample(**{**s.__dict__, "split": "test"}) for s in samples
         ]
-
+        
     rng = random.Random(seed)
+    
+    # Group samples by dataset and category to preserve their distribution.
     buckets: dict[tuple[str, str], list[Sample]] = defaultdict(list)
+    
     for s in samples:
         buckets[(s.dataset, s.category)].append(s)
 
     total = len(samples)
     keys = sorted(buckets)
 
+    # Reserve at least one test sample per group.
     capacity = {k: len(buckets[k]) - 1 for k in keys}
     target = min(dev_size, sum(capacity.values()))
 
+    # Calculate the ideal proportional allocation for each group.
     quota = {k: target * len(buckets[k]) / total for k in keys}
 
+    # Include at least one dev sample from each eligible group
+    # when the available dev budget permits it.
     minimum = 1 if target >= sum(c > 0 for c in capacity.values()) else 0
     lower = {k: min(minimum, capacity[k]) for k in keys}
 
@@ -45,6 +54,9 @@ def stratified_dev_test_split(
         for k in keys
     }
 
+    # THE ACTUAL CORRECTION PART OF THE ALGORITHM
+    
+    # Distribute remaining dev slots to the most underrepresented groups.
     while sum(counts.values()) < target:
         key = max(
             (k for k in keys if counts[k] < capacity[k]),
@@ -52,6 +64,7 @@ def stratified_dev_test_split(
         )
         counts[key] += 1
 
+    # Remove excess dev slots without violating minimum group coverage.
     while sum(counts.values()) > target:
         key = max(
             (k for k in keys if counts[k] > lower[k]),
@@ -62,6 +75,7 @@ def stratified_dev_test_split(
     dev_samples: list[Sample] = []
     test_samples: list[Sample] = []
 
+    # Shuffle each group deterministically and apply its final allocation.
     for key in keys:
         items = list(buckets[key])
         rng.shuffle(items)
@@ -78,6 +92,7 @@ def stratified_dev_test_split(
 
 def load_jsonl_manifest(manifest_path: str | Path) -> list[Sample]:
     """Load pre-normalized samples from a local JSONL manifest."""
+    
     path = Path(manifest_path).resolve()
     samples: list[Sample] = []
     with path.open("r", encoding="utf-8") as fh:
@@ -105,8 +120,10 @@ def load_jsonl_manifest(manifest_path: str | Path) -> list[Sample]:
 
 def save_jsonl_manifest(samples: list[Sample], manifest_path: str | Path) -> None:
     """Persist normalized samples (including dev/test split labels) to JSONL."""
+    
     path = Path(manifest_path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
+    
     with path.open("w", encoding="utf-8") as fh:
         for s in samples:
             rec = {
@@ -135,6 +152,7 @@ def load_dataset_split(
     Week 1 task (Track B / Efe): populate `data/manifest.jsonl` from Hugging Face
     (`craigwu/vstar_bench` and `DreamMr/HR-Bench`) and lock the stratified split.
     """
+    
     manifest = Path(data_dir).resolve() / "manifest.jsonl"
     if not manifest.is_file():
         raise FileNotFoundError(
@@ -143,9 +161,10 @@ def load_dataset_split(
         )
     all_samples = load_jsonl_manifest(manifest)
     allowed = set(datasets) if datasets else None
-    filtered = [
+    filtered = [ 
         s
         for s in all_samples
         if s.split == split and (allowed is None or s.dataset in allowed)
     ]
     return filtered[:limit] if limit is not None else filtered
+

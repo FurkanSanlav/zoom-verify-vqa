@@ -3,8 +3,12 @@ from look_closer.types import Sample
 
 
 def test_stratified_split_exact_size():
+    """Verify exact split sizes and prevent sample overlap."""
+    
     samples = []
-
+    
+    # Create a balanced synthetic dataset:
+    # 3 categories, 5 samples each, 15 samples in total.
     for category in ["attribute", "spatial", "counting"]:
         for i in range(5):
             samples.append(
@@ -20,12 +24,15 @@ def test_stratified_split_exact_size():
                 )
             )
 
+    # Request a dev size that cannot be distributed equally
+    # across the three categories, exposing rounding errors.
     dev, test = stratified_dev_test_split(
         samples,
         dev_size=4,
         seed=42,
     )
 
+    # Verify that the requested split sizes are preserved.
     assert len(dev) == 4
     assert len(test) == 11
 
