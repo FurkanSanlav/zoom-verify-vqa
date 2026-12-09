@@ -58,9 +58,10 @@ if [[ "${SKIP_INSTALL:-0}" != "1" ]]; then
     # vLLM > 0.32.0 ships CUDA 13 wheels and needs a CUDA 13 capable driver.
     if (( DRIVER_CUDA >= 13 )); then VLLM_SPEC="vllm"; else VLLM_SPEC="vllm==0.32.0"; fi
   fi
-  log "Installing $VLLM_SPEC and project (vision extras)"
-  pip install -q "$VLLM_SPEC"
+  log "Installing project (vision extras) and $VLLM_SPEC"
+  # vLLM last, so its pins (e.g. huggingface_hub>=2) win over the project's extras.
   pip install -q -e ".[vision]"
+  pip install -q "$VLLM_SPEC"
 fi
 
 # ---------------------------------------------------------------- restore artifacts
@@ -83,12 +84,17 @@ log "Manifest: $(wc -l < "$DATA_DIR/manifest.jsonl") samples in $DATA_DIR"
 # ---------------------------------------------------------------- vLLM server
 VLLM_PID=""
 pack() {
-  tar -czf "$ARTIFACT.tmp" cache outputs logs && mv "$ARTIFACT.tmp" "$ARTIFACT"
+  # GNU tar exits 1 when a file (vllm.log) changes while being read; the archive is still valid.
+  tar --warning=no-file-changed -czf "$ARTIFACT.tmp" cache outputs logs || (( $? == 1 ))
+  mv "$ARTIFACT.tmp" "$ARTIFACT"
   log "Artifacts saved: $ARTIFACT ($(du -h "$ARTIFACT" | cut -f1))"
 }
 cleanup() {
   local code=$?
-  [[ -n "$VLLM_PID" ]] && kill -- "-$VLLM_PID" 2>/dev/null || true
+  if [[ -n "$VLLM_PID" ]]; then
+    kill -- "-$VLLM_PID" 2>/dev/null || true
+    for _ in $(seq 1 30); do kill -0 "$VLLM_PID" 2>/dev/null || break; sleep 1; done
+  fi
   pack || true
   exit "$code"
 }
@@ -166,6 +172,10 @@ for stage in $STAGES; do
       run ablation_noconf python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
         --step-budget 4 --no-confidence-stop $(limit_args "$LIMIT")
       score "outputs/agent_k4_noconf_$SPLIT.jsonl"
+      # shellcheck disable=SC2046
+      run ablation_nozoomreq python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
+        --step-budget 4 --no-zoom-requirement $(limit_args "$LIMIT")
+      score "outputs/agent_k4_nozoomreq_$SPLIT.jsonl"
       ;;
     *) echo "Unknown stage: $stage" >&2; exit 2 ;;
   esac
