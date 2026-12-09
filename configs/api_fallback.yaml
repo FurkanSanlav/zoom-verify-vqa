@@ -34,6 +34,7 @@ agent:
   use_detector_verifier: true
   use_confidence_stop: true
   max_pinned_crops: 3
+  parse_retries: 1 # extra VLM call per step when the reply is not a valid action
 
 data:
   datasets:

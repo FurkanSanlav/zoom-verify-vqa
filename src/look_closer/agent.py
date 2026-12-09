@@ -25,7 +25,7 @@ from look_closer.types import (
 from look_closer.verifier import EvidenceVerifier
 from look_closer.vlm_client import BaseVLMClient
 
-_JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
+_DECODER = json.JSONDecoder()
 
 
 def format_options(options: dict[str, str]) -> str:
@@ -77,15 +77,21 @@ def build_forced_answer_prompt(state: AgentState) -> str:
     )
 
 
+def _first_action_object(text: str) -> dict[str, Any]:
+    """Return the first JSON object in `text` that has an 'action' key."""
+    for m in re.finditer(r"\{", text):
+        try:
+            obj, _ = _DECODER.raw_decode(text, m.start())
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and "action" in obj:
+            return obj
+    raise ValueError(f"No JSON action object found in VLM output: {text[:160]!r}")
+
+
 def parse_action(raw_text: str, valid_options: set[str]) -> Action:
     """Safely parse the VLM's JSON action output with clean validation."""
-    text = raw_text.strip()
-    match = _JSON_BLOCK_RE.search(text)
-    if not match:
-        raise ValueError(f"No JSON object found in VLM output: {text[:160]!r}")
-    data = json.loads(match.group(0))
-    if not isinstance(data, dict) or "action" not in data:
-        raise ValueError(f"Missing 'action' key in JSON: {data!r}")
+    data = _first_action_object(raw_text.strip())
 
     act = str(data["action"]).strip().lower()
     reason = str(data.get("reason", "")).strip()
@@ -145,16 +151,20 @@ class VisualSearchAgent:
             cfg.agent, detector_threshold=cfg.detector.score_threshold
         )
         self._render_views = render_views or self._default_render_views
+        self._view_cache: tuple[str, Any, str] | None = None
 
     def _default_render_views(self, sample: Sample, region: BBox) -> tuple[list[str], Any]:
-        full_img = image_ops.open_image_rgb(sample.image_path)
-        overview = image_ops.resize_max_side(full_img, self.cfg.image.overview_max_side)
-        overview_grid = image_ops.draw_grid_overlay(overview, self.cfg.image.grid_size)
+        if self._view_cache is None or self._view_cache[0] != sample.image_path:
+            full_img = image_ops.open_image_rgb(sample.image_path)
+            overview = image_ops.resize_max_side(full_img, self.cfg.image.overview_max_side)
+            overview_grid = image_ops.draw_grid_overlay(overview, self.cfg.image.grid_size)
+            overview_uri = image_ops.encode_image_jpeg_b64(
+                overview_grid, self.cfg.image.jpeg_quality
+            )
+            self._view_cache = (sample.image_path, full_img, overview_uri)
+        _, full_img, overview_uri = self._view_cache
         crop = image_ops.crop_region(full_img, region, max_side=self.cfg.image.crop_max_side)
-        uris = [
-            image_ops.encode_image_jpeg_b64(overview_grid, self.cfg.image.jpeg_quality),
-            image_ops.encode_image_jpeg_b64(crop, self.cfg.image.jpeg_quality),
-        ]
+        uris = [overview_uri, image_ops.encode_image_jpeg_b64(crop, self.cfg.image.jpeg_quality)]
         return uris, crop
 
     def _record_evidence(self, state: AgentState, crop_img: Any, note: str) -> EvidenceCrop:
@@ -193,15 +203,40 @@ class VisualSearchAgent:
                 self._record_evidence(state, crop_img, note=f"step {state.step} view")
 
             prompt = build_step_prompt(state, grid_size=self.cfg.image.grid_size)
-            resp = self.vlm.generate(prompt, uris)
-            vlm_calls += 1
-            total_in_tok += resp.input_tokens
-            total_out_tok += resp.output_tokens
-            total_cost += resp.cost_usd
+            action: Action | None = None
+            local_box: BBox | None = None
+            err: ValueError | None = None
+            for attempt in range(1 + self.cfg.agent.parse_retries):
+                if attempt:
+                    prompt = (
+                        build_step_prompt(state, grid_size=self.cfg.image.grid_size)
+                        + f"\n\nYour previous reply was invalid ({err}). "
+                        "Reply with ONLY one valid JSON action object."
+                    )
+                resp = self.vlm.generate(prompt, uris)
+                vlm_calls += 1
+                total_in_tok += resp.input_tokens
+                total_out_tok += resp.output_tokens
+                total_cost += resp.cost_usd
+                try:
+                    action = parse_action(resp.text, valid_opts)
+                    if action.action == "zoom":
+                        local_box = (
+                            image_ops.cell_to_bbox(
+                                action.cell,
+                                grid_size=self.cfg.image.grid_size,
+                                overlap=self.cfg.image.cell_overlap,
+                            )
+                            if action.cell is not None
+                            else action.bbox
+                        )
+                    err = None
+                    break
+                except ValueError as exc:
+                    action, err = None, exc
 
-            try:
-                action = parse_action(resp.text, valid_opts)
-            except ValueError as err:
+            if action is None:
+                assert err is not None
                 state.memory.append(f"Step {state.step}: invalid JSON ({err}); retry cleanly.")
                 state.traces.append(
                     StepTrace(
@@ -222,15 +257,7 @@ class VisualSearchAgent:
             verifier_note = ""
 
             if action.action == "zoom":
-                if action.cell is not None:
-                    local_box = image_ops.cell_to_bbox(
-                        action.cell,
-                        grid_size=self.cfg.image.grid_size,
-                        overlap=self.cfg.image.cell_overlap,
-                    )
-                else:
-                    assert action.bbox is not None
-                    local_box = action.bbox
+                assert local_box is not None
                 next_region = image_ops.sub_bbox_to_global(state.current_region, local_box)
                 state.region_stack.append(next_region)
                 state.visited_regions.append(next_region)

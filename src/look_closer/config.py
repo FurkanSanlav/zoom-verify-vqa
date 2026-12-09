@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from dotenv import load_dotenv
 
 
 @dataclass
@@ -62,6 +63,7 @@ class AgentConfig:
     use_detector_verifier: bool = True
     use_confidence_stop: bool = True
     max_pinned_crops: int = 3
+    parse_retries: int = 1
 
 
 @dataclass
@@ -99,6 +101,7 @@ def _merge_dataclass(cls: type, raw: dict[str, Any] | None):
 
 def load_config(path: str | Path) -> ProjectConfig:
     """Load a ProjectConfig safely from YAML (uses yaml.safe_load)."""
+    load_dotenv(override=False)
     cfg_path = Path(path).resolve()
     with cfg_path.open("r", encoding="utf-8") as fh:
         raw = yaml.safe_load(fh) or {}
