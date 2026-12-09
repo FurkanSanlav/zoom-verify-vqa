@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 
 from look_closer.data import stratified_dev_test_split
-from look_closer.eval import classify_error, summarize_results, pareto_frontier
+from look_closer.eval import classify_error, pareto_frontier, summarize_results
 from look_closer.types import Sample
 
 
@@ -25,12 +25,12 @@ class TestEvalAndData(unittest.TestCase):
             for i in range(40)
         ]
         dev1, test1 = stratified_dev_test_split(samples, dev_size=8, seed=42)
-        dev2, test2 = stratified_dev_test_split(samples, dev_size=8, seed=42)
+        dev2, _test2 = stratified_dev_test_split(samples, dev_size=8, seed=42)
 
         self.assertEqual([s.sample_id for s in dev1], [s.sample_id for s in dev2])
         self.assertEqual(len(dev1), 8)
         self.assertEqual(len(test1), 32)
-        self.assertTrue(set(s.sample_id for s in dev1).isdisjoint(s.sample_id for s in test1))
+        self.assertTrue({s.sample_id for s in dev1}.isdisjoint(s.sample_id for s in test1))
 
 
     def test_error_taxonomy_classifies_four_modes(self) -> None:
