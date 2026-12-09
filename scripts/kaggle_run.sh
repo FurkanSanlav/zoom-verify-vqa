@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# Kaggle (GPU T4 x2) runner: install, prepare data, start vLLM, run experiment stages,
+# and pack cache/outputs/logs into $ARTIFACT_DIR/look_closer_artifacts.tar.gz after every stage.
+#
+# Usage (from a Kaggle notebook cell, see docs/INTERFACES.md):
+#   STAGES="smoke" bash scripts/kaggle_run.sh
+#   STAGES="baseline agent ablations" SPLIT=test bash scripts/kaggle_run.sh
+#
+# Environment overrides:
+#   STAGES       smoke | baseline | agent | ablations | all       (default: smoke)
+#   SPLIT        dev | test                                      (default: dev)
+#   LIMIT        max samples per run, empty = all                (default: empty; smoke uses 10)
+#   KS           step budgets for the agent stage                (default: "1 2 4 8")
+#   CONFIG       config file                                     (default: configs/default.yaml)
+#   MODEL        must match vlm.model in CONFIG                  (default: Qwen/Qwen2.5-VL-7B-Instruct)
+#   GPU_UTIL     vLLM memory fraction; rest is left for OWLv2    (default: 0.80)
+#   VLLM_SPEC    pip spec for vLLM; auto-picked from driver CUDA version if unset
+#   VLLM_EXTRA   extra args appended to `vllm serve`
+#   RESTORE_FROM previous look_closer_artifacts.tar.gz; auto-found under /kaggle/input if unset
+#   ARTIFACT_DIR where the tarball is written                    (default: /kaggle/working)
+#   SKIP_INSTALL=1 to skip pip installs (re-running in the same session)
+
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_DIR"
+
+STAGES="${STAGES:-smoke}"
+SPLIT="${SPLIT:-dev}"
+LIMIT="${LIMIT:-}"
+KS="${KS:-1 2 4 8}"
+CONFIG="${CONFIG:-configs/default.yaml}"
+MODEL="${MODEL:-Qwen/Qwen2.5-VL-7B-Instruct}"
+GPU_UTIL="${GPU_UTIL:-0.80}"
+VLLM_EXTRA="${VLLM_EXTRA:-}"
+ARTIFACT_DIR="${ARTIFACT_DIR:-/kaggle/working}"
+PORT=8000
+ARTIFACT="$ARTIFACT_DIR/look_closer_artifacts.tar.gz"
+
+log() { printf '\n[%(%H:%M:%S)T] %s\n' -1 "$*"; }
+
+[[ "$STAGES" == *all* ]] && STAGES="baseline agent ablations"
+mkdir -p logs outputs cache "$ARTIFACT_DIR"
+
+# ---------------------------------------------------------------- GPU check
+if ! command -v nvidia-smi >/dev/null || ! nvidia-smi -L >/dev/null 2>&1; then
+  echo "No GPU visible. Enable Accelerator: GPU T4 x2 in the notebook settings." >&2
+  exit 1
+fi
+N_GPUS="$(nvidia-smi -L | wc -l)"
+TP="${TP:-$N_GPUS}"
+DRIVER_CUDA="$(nvidia-smi | grep -oP 'CUDA Version: \K[0-9]+' || echo 0)"
+log "GPUs: $N_GPUS, driver CUDA major: $DRIVER_CUDA, tensor parallel: $TP"
+
+# ---------------------------------------------------------------- install
+if [[ "${SKIP_INSTALL:-0}" != "1" ]]; then
+  if [[ -z "${VLLM_SPEC:-}" ]]; then
+    # vLLM > 0.32.0 ships CUDA 13 wheels and needs a CUDA 13 capable driver.
+    if (( DRIVER_CUDA >= 13 )); then VLLM_SPEC="vllm"; else VLLM_SPEC="vllm==0.32.0"; fi
+  fi
+  log "Installing $VLLM_SPEC and project (vision extras)"
+  pip install -q "$VLLM_SPEC"
+  pip install -q -e ".[vision]"
+fi
+
+# ---------------------------------------------------------------- restore artifacts
+if [[ -z "${RESTORE_FROM:-}" && -d /kaggle/input ]]; then
+  RESTORE_FROM="$(find /kaggle/input -name look_closer_artifacts.tar.gz 2>/dev/null | head -n1 || true)"
+fi
+if [[ -n "${RESTORE_FROM:-}" && -f "$RESTORE_FROM" ]]; then
+  log "Restoring cache/outputs from $RESTORE_FROM"
+  tar -xzf "$RESTORE_FROM" --skip-old-files
+fi
+
+# ---------------------------------------------------------------- data
+DATA_DIR="$(python -c "import sys; sys.path.insert(0, 'src'); from look_closer.config import load_config; print(load_config('$CONFIG').data.data_dir)")"
+if [[ ! -f "$DATA_DIR/manifest.jsonl" ]]; then
+  log "Preparing full V* Bench + HR-Bench manifest into $DATA_DIR (downloads a few GB)"
+  python scripts/prepare_data.py --all --output "$DATA_DIR" 2>&1 | tail -n 5
+fi
+log "Manifest: $(wc -l < "$DATA_DIR/manifest.jsonl") samples in $DATA_DIR"
+
+# ---------------------------------------------------------------- vLLM server
+VLLM_PID=""
+pack() {
+  tar -czf "$ARTIFACT.tmp" cache outputs logs && mv "$ARTIFACT.tmp" "$ARTIFACT"
+  log "Artifacts saved: $ARTIFACT ($(du -h "$ARTIFACT" | cut -f1))"
+}
+cleanup() {
+  local code=$?
+  [[ -n "$VLLM_PID" ]] && kill -- "-$VLLM_PID" 2>/dev/null || true
+  pack || true
+  exit "$code"
+}
+trap cleanup EXIT
+
+log "Starting vLLM: $MODEL (fp16, TP=$TP, gpu util $GPU_UTIL)"
+# shellcheck disable=SC2086
+setsid vllm serve "$MODEL" \
+  --dtype float16 \
+  --tensor-parallel-size "$TP" \
+  --max-model-len 8192 \
+  --gpu-memory-utilization "$GPU_UTIL" \
+  --limit-mm-per-prompt '{"image": 5}' \
+  --host 127.0.0.1 --port "$PORT" \
+  $VLLM_EXTRA > logs/vllm.log 2>&1 &
+VLLM_PID=$!
+
+for _ in $(seq 1 240); do
+  if curl -sf "http://127.0.0.1:$PORT/v1/models" >/dev/null; then break; fi
+  if ! kill -0 "$VLLM_PID" 2>/dev/null; then
+    echo "vLLM exited during startup. Last log lines:" >&2
+    tail -n 40 logs/vllm.log >&2
+    exit 1
+  fi
+  sleep 5
+done
+curl -sf "http://127.0.0.1:$PORT/v1/models" >/dev/null || { echo "vLLM not ready after 20 min" >&2; tail -n 40 logs/vllm.log >&2; exit 1; }
+log "vLLM ready"
+
+# ---------------------------------------------------------------- stages
+limit_args() { [[ -n "$1" ]] && echo "--limit $1" || true; }
+
+run() {  # run <log-name> <command...>
+  local name="$1"; shift
+  log "RUN $name: $*"
+  "$@" 2>&1 | tee "logs/$name.log"
+  pack
+}
+
+score() { python scripts/evaluate.py --results "$1" 2>&1 | tee -a logs/scores.log; }
+
+for stage in $STAGES; do
+  case "$stage" in
+    smoke)
+      L="${LIMIT:-10}"
+      run smoke_single python scripts/run_baseline.py --config "$CONFIG" --mode single_pass \
+        --split "$SPLIT" --limit "$L" --output "outputs/smoke_single_pass_$SPLIT.jsonl"
+      run smoke_agent python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
+        --step-budget 4 --limit "$L" --output "outputs/smoke_agent_k4_$SPLIT.jsonl"
+      score "outputs/smoke_single_pass_$SPLIT.jsonl"
+      score "outputs/smoke_agent_k4_$SPLIT.jsonl"
+      ;;
+    baseline)
+      for mode in single_pass fixed_tiling; do
+        # shellcheck disable=SC2046
+        run "baseline_$mode" python scripts/run_baseline.py --config "$CONFIG" --mode "$mode" \
+          --split "$SPLIT" $(limit_args "$LIMIT")
+        score "outputs/${mode}_$SPLIT.jsonl"
+      done
+      ;;
+    agent)
+      for k in $KS; do
+        # shellcheck disable=SC2046
+        run "agent_k$k" python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
+          --step-budget "$k" $(limit_args "$LIMIT")
+        score "outputs/agent_k${k}_$SPLIT.jsonl"
+      done
+      ;;
+    ablations)
+      # shellcheck disable=SC2046
+      run ablation_nodet python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
+        --step-budget 4 --no-detector $(limit_args "$LIMIT")
+      score "outputs/agent_k4_nodet_$SPLIT.jsonl"
+      # shellcheck disable=SC2046
+      run ablation_noconf python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
+        --step-budget 4 --no-confidence-stop $(limit_args "$LIMIT")
+      score "outputs/agent_k4_noconf_$SPLIT.jsonl"
+      ;;
+    *) echo "Unknown stage: $stage" >&2; exit 2 ;;
+  esac
+done
+
+log "All stages done: $STAGES"
