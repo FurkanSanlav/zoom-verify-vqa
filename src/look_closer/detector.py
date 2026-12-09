@@ -226,4 +226,3 @@ def build_detector(cfg: DetectorConfig) -> BaseDetector:
             score_threshold=cfg.score_threshold,
         )
     raise ValueError(f"Unknown detector backend: '{cfg.backend}'")
-

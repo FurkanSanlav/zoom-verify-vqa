@@ -181,6 +181,7 @@ def load_jsonl_manifest(manifest_path: str | Path) -> list[Sample]:
                     answer=str(row["answer"]).strip().upper(),
                     category=str(row.get("category", "")),
                     gt_bbox=BBox.from_list(gt_raw) if gt_raw is not None else None,
+                    gt_bboxes=[BBox.from_list(b) for b in row.get("gt_bboxes", [])],
                 )
             )
     return samples
@@ -204,6 +205,7 @@ def save_jsonl_manifest(samples: list[Sample], manifest_path: str | Path) -> Non
                 "answer": s.answer,
                 "category": s.category,
                 "gt_bbox": s.gt_bbox.to_list() if s.gt_bbox else None,
+                "gt_bboxes": [b.to_list() for b in s.gt_bboxes],
             }
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
@@ -214,7 +216,7 @@ def load_dataset_split(
     split: str = "test",
     datasets: list[str] | None = None,
     limit: int | None = None,
-) -> list[Sample]:
+    ) -> list[Sample]:
     """Load dev or test samples from `<data_dir>/manifest.jsonl`.
 
     Week 1 task (Track B / Efe): populate `data/manifest.jsonl` from Hugging Face
@@ -235,4 +237,3 @@ def load_dataset_split(
         if s.split == split and (allowed is None or s.dataset in allowed)
     ]
     return filtered[:limit] if limit is not None else filtered
-

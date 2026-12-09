@@ -363,4 +363,5 @@ class VisualSearchAgent:
             visited_regions=[r.to_list() for r in state.visited_regions],
             gt_bbox=sample.gt_bbox.to_list() if sample.gt_bbox else None,
             steps=[vars(t) for t in state.traces],
+            gt_bboxes=[b.to_list() for b in sample.gt_bboxes],
         )

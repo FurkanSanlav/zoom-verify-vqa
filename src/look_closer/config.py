@@ -99,11 +99,13 @@ def _merge_dataclass(cls: type, raw: dict[str, Any] | None):
 
 def load_config(path: str | Path) -> ProjectConfig:
     """Load a ProjectConfig safely from YAML (uses yaml.safe_load)."""
+    
     cfg_path = Path(path).resolve()
     with cfg_path.open("r", encoding="utf-8") as fh:
         raw = yaml.safe_load(fh) or {}
     if not isinstance(raw, dict):
         raise ValueError(f"Expected YAML mapping in {cfg_path}")
+    
     return ProjectConfig(
         seed=int(raw.get("seed", 42)),
         vlm=_merge_dataclass(VLMConfig, raw.get("vlm")),
