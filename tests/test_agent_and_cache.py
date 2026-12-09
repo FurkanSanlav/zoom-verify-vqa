@@ -94,6 +94,7 @@ class TestAgentAndCache(unittest.TestCase):
         cfg = ProjectConfig()
         cfg.agent.step_budget = 2
         cfg.agent.confidence_threshold = 0.8
+        cfg.agent.require_zoom_before_answer = False
 
         fake_vlm = FakeVLM(
             [

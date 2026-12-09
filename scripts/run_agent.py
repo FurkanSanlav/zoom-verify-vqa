@@ -29,6 +29,11 @@ def main() -> None:
         action="store_true",
         help="Ablation: disable confidence threshold stop",
     )
+    parser.add_argument(
+        "--no-zoom-requirement",
+        action="store_true",
+        help="Ablation: allow answering before any zoom",
+    )
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--output", default=None)
     args = parser.parse_args()
@@ -40,12 +45,16 @@ def main() -> None:
         cfg.agent.use_detector_verifier = False
     if args.no_confidence_stop:
         cfg.agent.use_confidence_stop = False
+    if args.no_zoom_requirement:
+        cfg.agent.require_zoom_before_answer = False
 
     arm_parts = [f"agent_k{cfg.agent.step_budget}"]
     if not cfg.agent.use_detector_verifier:
         arm_parts.append("nodet")
     if not cfg.agent.use_confidence_stop:
         arm_parts.append("noconf")
+    if not cfg.agent.require_zoom_before_answer:
+        arm_parts.append("nozoomreq")
     arm_name = "_".join(arm_parts)
 
     samples = load_dataset_split(

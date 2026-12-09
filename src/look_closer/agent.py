@@ -32,8 +32,13 @@ def format_options(options: dict[str, str]) -> str:
     return "\n".join(f"  {k}: {v}" for k, v in sorted(options.items()))
 
 
-def build_step_prompt(state: AgentState, grid_size: int = 3) -> str:
-    """Construct a concise, budget-aware prompt for one Perceive->Reason->Act step."""
+def build_step_prompt(
+    state: AgentState, grid_size: int = 3, answer_block: str | None = None
+) -> str:
+    """Construct a concise, budget-aware prompt for one Perceive->Reason->Act step.
+
+    `answer_block`, when set, removes `answer` from the allowed actions and says why.
+    """
     memory_block = (
         "\n".join(f"- {m}" for m in state.memory[-6:]) if state.memory else "- (none yet)"
     )
@@ -41,13 +46,24 @@ def build_step_prompt(state: AgentState, grid_size: int = 3) -> str:
         ", ".join(sorted(k for k, v in state.detected_phrases.items() if v))
         or "(none yet)"
     )
+    if answer_block:
+        answer_line = f"- answer is NOT allowed this step: {answer_block}\n"
+    else:
+        answer_line = (
+            '- {"action":"answer","option":"A","confidence":0.85,'
+            '"target_entities":["<object named in the question>"],"reason":"..."}\n'
+            "  target_entities: short names of the objects the question is about "
+            '(e.g. ["scarf"] or ["cup","laptop"]); a detector checks them in the views you visited.\n'
+        )
     return (
         "You are a budget-aware visual search agent answering a multiple-choice question "
         "about a high-resolution image.\n"
         "Image 1: downscaled overview of the whole image; the red box marks your current view.\n"
-        f"Image 2: your current view at native resolution, with a {grid_size}x{grid_size} grid "
+        f"Image 2: your current view, as sharp as the size limit allows, with a {grid_size}x{grid_size} grid "
         f"(rows A-{chr(ord('A') + grid_size - 1)} top to bottom, cols 1-{grid_size} left to right).\n"
-        "Zoom cells and zoom bboxes refer to Image 2 (the current view), not Image 1.\n\n"
+        "Zoom cells and zoom bboxes refer to Image 2 (the current view), not Image 1.\n"
+        "Large views are downscaled, so small objects, text and colours are unreliable until "
+        "you zoom in. Zoom in on the region that contains the target before answering.\n\n"
         f"Question: {state.sample.question}\n"
         f"Options:\n{format_options(state.sample.options)}\n\n"
         f"Current view in whole-image coordinates [x1,y1,x2,y2]: {state.current_region.to_list()}\n"
@@ -59,8 +75,7 @@ def build_step_prompt(state: AgentState, grid_size: int = 3) -> str:
         '- {"action":"zoom","bbox":[x1,y1,x2,y2],"reason":"..."}  (normalized within Image 2)\n'
         '- {"action":"back","reason":"..."}\n'
         '- {"action":"detect","phrase":"target object","reason":"..."}\n'
-        '- {"action":"answer","option":"A","confidence":0.85,'
-        '"target_entities":["obj1"],"reason":"..."}\n'
+        f"{answer_line}"
         "Be budget-aware: if steps_remaining == 1, you must output an answer."
     )
 
@@ -187,6 +202,18 @@ class VisualSearchAgent:
                 old.crop_image = None
         return ev
 
+    def _answer_block(
+        self, state: AgentState, has_zoomed: bool, last_answer_rejected: bool
+    ) -> str | None:
+        """Why `answer` is disallowed this step, or None. The last step always allows it."""
+        if state.steps_remaining <= 1:
+            return None
+        if last_answer_rejected:
+            return "your previous answer was rejected; zoom, back or detect first"
+        if self.cfg.agent.require_zoom_before_answer and not has_zoomed:
+            return "you have not zoomed yet; zoom in on the target region first"
+        return None
+
     def run(self, sample: Sample, arm: str | None = None) -> RunResult:
         t0 = time.perf_counter()
         state = AgentState(sample=sample, step_budget=self.cfg.agent.step_budget)
@@ -200,6 +227,8 @@ class VisualSearchAgent:
         best_option: str | None = None
         best_conf: float | None = None
         stop_reason = "budget_exhausted"
+        has_zoomed = False
+        last_answer_rejected = False
 
         while state.steps_remaining > 0:
             state.step += 1
@@ -207,14 +236,15 @@ class VisualSearchAgent:
             if not state.evidence_crops or state.evidence_crops[-1].region != state.current_region:
                 self._record_evidence(state, crop_img, note=f"step {state.step} view")
 
-            prompt = build_step_prompt(state, grid_size=self.cfg.image.grid_size)
+            answer_block = self._answer_block(state, has_zoomed, last_answer_rejected)
+            prompt = build_step_prompt(state, self.cfg.image.grid_size, answer_block)
             action: Action | None = None
             local_box: BBox | None = None
             err: ValueError | None = None
             for attempt in range(1 + self.cfg.agent.parse_retries):
                 if attempt:
                     prompt = (
-                        build_step_prompt(state, grid_size=self.cfg.image.grid_size)
+                        build_step_prompt(state, self.cfg.image.grid_size, answer_block)
                         + f"\n\nYour previous reply was invalid ({err}). "
                         "Reply with ONLY one valid JSON action object."
                     )
@@ -225,6 +255,8 @@ class VisualSearchAgent:
                 total_cost += resp.cost_usd
                 try:
                     action = parse_action(resp.text, valid_opts)
+                    if action.action == "answer" and answer_block:
+                        raise ValueError(f"answer not allowed this step: {answer_block}")
                     if action.action == "zoom":
                         local_box = (
                             image_ops.cell_to_bbox(
@@ -260,9 +292,11 @@ class VisualSearchAgent:
 
             step_dets: list[dict[str, Any]] = []
             verifier_note = ""
+            last_answer_rejected = action.action == "answer"
 
             if action.action == "zoom":
                 assert local_box is not None
+                has_zoomed = True
                 next_region = image_ops.sub_bbox_to_global(state.current_region, local_box)
                 state.region_stack.append(next_region)
                 state.visited_regions.append(next_region)
@@ -330,8 +364,8 @@ class VisualSearchAgent:
                     stop_reason = decision.reason
                     break
                 state.memory.append(
-                    f"Step {state.step}: answer '{action.option}' held back ({decision.reason}); "
-                    "gather stronger visual evidence."
+                    f"Step {state.step}: answer '{action.option}' rejected ({decision.reason}); "
+                    "zoom closer or detect the target before answering again."
                 )
                 continue
 

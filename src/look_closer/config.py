@@ -64,6 +64,7 @@ class AgentConfig:
     use_confidence_stop: bool = True
     max_pinned_crops: int = 3
     parse_retries: int = 1
+    require_zoom_before_answer: bool = True
 
 
 @dataclass
