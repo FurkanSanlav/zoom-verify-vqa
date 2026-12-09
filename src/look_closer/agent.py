@@ -8,9 +8,11 @@ from __future__ import annotations
 import json
 import re
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from look_closer import image_ops
+from look_closer.confidence import option_probability
 from look_closer.config import ProjectConfig
 from look_closer.detector import BaseDetector
 from look_closer.types import (
@@ -21,6 +23,7 @@ from look_closer.types import (
     RunResult,
     Sample,
     StepTrace,
+    VLMResponse,
 )
 from look_closer.verifier import EvidenceVerifier
 from look_closer.vlm_client import BaseVLMClient
@@ -214,6 +217,16 @@ class VisualSearchAgent:
             return "you have not zoomed yet; zoom in on the target region first"
         return None
 
+    def _confidences(
+        self, action: Action, resp: VLMResponse, valid_opts: set[str]
+    ) -> tuple[float | None, float | None, float | None]:
+        """Return (used, verbal, logprob); falls back to verbal when logprobs are unavailable."""
+        verbal = action.confidence
+        logprob = option_probability(resp.token_logprobs, action.option or "", valid_opts)
+        if self.cfg.agent.confidence_source == "logprob" and logprob is not None:
+            return logprob, verbal, logprob
+        return verbal, verbal, logprob
+
     def run(self, sample: Sample, arm: str | None = None) -> RunResult:
         t0 = time.perf_counter()
         state = AgentState(sample=sample, step_budget=self.cfg.agent.step_budget)
@@ -226,6 +239,8 @@ class VisualSearchAgent:
         total_cost = 0.0
         best_option: str | None = None
         best_conf: float | None = None
+        best_verbal: float | None = None
+        best_logprob: float | None = None
         stop_reason = "budget_exhausted"
         has_zoomed = False
         last_answer_rejected = False
@@ -332,10 +347,10 @@ class VisualSearchAgent:
 
             elif action.action == "answer":
                 best_option = action.option
-                best_conf = action.confidence
+                best_conf, best_verbal, best_logprob = self._confidences(action, resp, valid_opts)
                 decision = self.verifier.should_stop(
                     state=state,
-                    confidence=action.confidence,
+                    confidence=best_conf,
                     target_entities=action.target_entities,
                     detector=self.detector,
                 )
@@ -348,7 +363,9 @@ class VisualSearchAgent:
                         action="answer",
                         args={
                             "option": action.option,
-                            "confidence": action.confidence,
+                            "confidence": best_conf,
+                            "confidence_verbal": best_verbal,
+                            "confidence_logprob": best_logprob,
                             "target_entities": action.target_entities,
                         },
                         reason=action.reason,
@@ -399,10 +416,10 @@ class VisualSearchAgent:
             total_cost += resp.cost_usd
             try:
                 forced = parse_action(resp.text, valid_opts)
-                best_option = forced.option or sorted(valid_opts)[0]
-                best_conf = forced.confidence
+                best_option = forced.option or min(valid_opts)
+                best_conf, best_verbal, best_logprob = self._confidences(forced, resp, valid_opts)
             except ValueError:
-                best_option = sorted(valid_opts)[0] if valid_opts else ""
+                best_option = min(valid_opts) if valid_opts else ""
                 best_conf = 0.0
             stop_reason = "forced_at_budget"
 
@@ -429,4 +446,6 @@ class VisualSearchAgent:
             visited_regions=[r.to_list() for r in state.visited_regions],
             gt_bbox=sample.gt_bbox.to_list() if sample.gt_bbox else None,
             steps=[vars(t) for t in state.traces],
+            confidence_verbal=best_verbal,
+            confidence_logprob=best_logprob,
         )

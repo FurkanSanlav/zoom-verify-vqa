@@ -34,6 +34,12 @@ def main() -> None:
         action="store_true",
         help="Ablation: allow answering before any zoom",
     )
+    parser.add_argument(
+        "--confidence-source",
+        choices=["verbal", "logprob"],
+        default=None,
+        help="Confidence used by the stopping rule (default: from config)",
+    )
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--output", default=None)
     args = parser.parse_args()
@@ -47,6 +53,8 @@ def main() -> None:
         cfg.agent.use_confidence_stop = False
     if args.no_zoom_requirement:
         cfg.agent.require_zoom_before_answer = False
+    if args.confidence_source is not None:
+        cfg.agent.confidence_source = args.confidence_source
 
     arm_parts = [f"agent_k{cfg.agent.step_budget}"]
     if not cfg.agent.use_detector_verifier:
@@ -55,6 +63,8 @@ def main() -> None:
         arm_parts.append("noconf")
     if not cfg.agent.require_zoom_before_answer:
         arm_parts.append("nozoomreq")
+    if cfg.agent.confidence_source == "logprob":
+        arm_parts.append("lpconf")
     arm_name = "_".join(arm_parts)
 
     samples = load_dataset_split(

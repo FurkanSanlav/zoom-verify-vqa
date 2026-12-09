@@ -17,7 +17,7 @@ class BBox:
     x2: float
     y2: float
 
-    def clamp(self) -> "BBox":
+    def clamp(self) -> BBox:
         x1 = max(0.0, min(1.0, float(self.x1)))
         y1 = max(0.0, min(1.0, float(self.y1)))
         x2 = max(0.0, min(1.0, float(self.x2)))
@@ -31,7 +31,7 @@ class BBox:
     def area(self) -> float:
         return max(0.0, self.x2 - self.x1) * max(0.0, self.y2 - self.y1)
 
-    def iou(self, other: "BBox") -> float:
+    def iou(self, other: BBox) -> float:
         ix1 = max(self.x1, other.x1)
         iy1 = max(self.y1, other.y1)
         ix2 = min(self.x2, other.x2)
@@ -40,7 +40,7 @@ class BBox:
         union = self.area() + other.area() - inter
         return inter / union if union > 0.0 else 0.0
 
-    def intersection_over_target(self, target: "BBox") -> float:
+    def intersection_over_target(self, target: BBox) -> float:
         """Fraction of `target` area covered by this box (useful for search-hit checks)."""
         t_area = target.area()
         if t_area <= 0.0:
@@ -54,21 +54,21 @@ class BBox:
 
     def to_pixels(self, width: int, height: int) -> tuple[int, int, int, int]:
         c = self.clamp()
-        px1 = int(round(c.x1 * width))
-        py1 = int(round(c.y1 * height))
-        px2 = max(px1 + 1, int(round(c.x2 * width)))
-        py2 = max(py1 + 1, int(round(c.y2 * height)))
+        px1 = round(c.x1 * width)
+        py1 = round(c.y1 * height)
+        px2 = max(px1 + 1, round(c.x2 * width))
+        py2 = max(py1 + 1, round(c.y2 * height))
         return (px1, py1, min(width, px2), min(height, py2))
 
     def to_list(self) -> list[float]:
         return [round(self.x1, 4), round(self.y1, 4), round(self.x2, 4), round(self.y2, 4)]
 
     @classmethod
-    def full(cls) -> "BBox":
+    def full(cls) -> BBox:
         return cls(0.0, 0.0, 1.0, 1.0)
 
     @classmethod
-    def from_list(cls, vals: list[float] | tuple[float, ...]) -> "BBox":
+    def from_list(cls, vals: list[float] | tuple[float, ...]) -> BBox:
         if len(vals) != 4:
             raise ValueError(f"Expected 4 bbox values, got {len(vals)}")
         return cls(float(vals[0]), float(vals[1]), float(vals[2]), float(vals[3])).clamp()
@@ -137,6 +137,7 @@ class VLMResponse:
     cached: bool = False
     model: str = ""
     cost_usd: float = 0.0
+    token_logprobs: list[dict[str, Any]] | None = None
 
 
 @dataclass
@@ -201,6 +202,8 @@ class RunResult:
     visited_regions: list[list[float]]
     gt_bbox: list[float] | None
     steps: list[dict[str, Any]]
+    confidence_verbal: float | None = None
+    confidence_logprob: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -213,6 +216,8 @@ class RunResult:
             "ground_truth": self.ground_truth,
             "correct": self.correct,
             "confidence": self.confidence,
+            "confidence_verbal": self.confidence_verbal,
+            "confidence_logprob": self.confidence_logprob,
             "stop_reason": self.stop_reason,
             "vlm_calls": self.vlm_calls,
             "input_tokens": self.input_tokens,

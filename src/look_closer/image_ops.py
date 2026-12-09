@@ -20,7 +20,7 @@ def compute_resized_size(width: int, height: int, max_side: int) -> tuple[int, i
     if longest <= max_side:
         return width, height
     scale = max_side / float(longest)
-    return max(1, int(round(width * scale))), max(1, int(round(height * scale)))
+    return max(1, round(width * scale)), max(1, round(height * scale))
 
 
 def cell_to_bbox(cell: str, grid_size: int = 3, overlap: float = 0.15) -> BBox:
@@ -115,8 +115,8 @@ def draw_grid_overlay(image: Any, grid_size: int = 3) -> Any:
     w, h = canvas.size
 
     for i in range(1, grid_size):
-        x = int(round(w * i / grid_size))
-        y = int(round(h * i / grid_size))
+        x = round(w * i / grid_size)
+        y = round(h * i / grid_size)
         draw.line([(x, 0), (x, h)], fill=(255, 255, 0), width=2)
         draw.line([(0, y), (w, y)], fill=(255, 255, 0), width=2)
 
@@ -127,8 +127,8 @@ def draw_grid_overlay(image: Any, grid_size: int = 3) -> Any:
     for r in range(grid_size):
         for c in range(grid_size):
             label = f"{chr(ord('A') + r)}{c + 1}"
-            lx = int(round(w * c / grid_size)) + 2 * pad
-            ly = int(round(h * r / grid_size)) + 2 * pad
+            lx = round(w * c / grid_size) + 2 * pad
+            ly = round(h * r / grid_size) + 2 * pad
             bx1, by1, bx2, by2 = draw.textbbox((lx, ly), label, font=font)
             draw.rectangle([bx1 - pad, by1 - pad, bx2 + pad, by2 + pad], fill=(0, 0, 0))
             draw.text((lx, ly), label, fill=(255, 255, 0), font=font)

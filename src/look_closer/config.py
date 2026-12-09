@@ -23,6 +23,7 @@ class VLMConfig:
     cost_per_1m_input_tokens: float = 0.0
     cost_per_1m_output_tokens: float = 0.0
     spend_cap_usd: float = 10.0
+    logprobs: int = 0
 
     def resolve_api_key(self) -> str:
         """Read API key from environment (never hardcoded in YAML or source)."""
@@ -65,6 +66,7 @@ class AgentConfig:
     max_pinned_crops: int = 3
     parse_retries: int = 1
     require_zoom_before_answer: bool = True
+    confidence_source: str = "verbal"
 
 
 @dataclass
@@ -107,7 +109,7 @@ def load_config(path: str | Path) -> ProjectConfig:
     with cfg_path.open("r", encoding="utf-8") as fh:
         raw = yaml.safe_load(fh) or {}
     if not isinstance(raw, dict):
-        raise ValueError(f"Expected YAML mapping in {cfg_path}")
+        raise TypeError(f"Expected YAML mapping in {cfg_path}")
     return ProjectConfig(
         seed=int(raw.get("seed", 42)),
         vlm=_merge_dataclass(VLMConfig, raw.get("vlm")),

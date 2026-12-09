@@ -15,6 +15,7 @@ vlm:
   cost_per_1m_input_tokens: 0.0
   cost_per_1m_output_tokens: 0.0
   spend_cap_usd: 10.0
+  logprobs: 10 # top-k token logprobs per position (0 = off); needs vLLM --max-logprobs >= this
 
 image:
   # Local pre-downscaling applied identically to single-pass and agent arms
@@ -39,6 +40,7 @@ agent:
   max_pinned_crops: 3
   parse_retries: 1 # extra VLM call per step when the reply is not a valid action
   require_zoom_before_answer: true # answer only after >=1 zoom, unless on the last step
+  confidence_source: "verbal" # "verbal" (model's stated number) | "logprob" (option-token probability)
 
 data:
   datasets:

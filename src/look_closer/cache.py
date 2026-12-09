@@ -24,6 +24,7 @@ class DiskResponseCache:
         temperature: float,
         prompt: str,
         image_payloads: list[str],
+        logprobs: int = 0,
     ) -> str:
         hasher = hashlib.sha256()
         payload = {
@@ -34,6 +35,8 @@ class DiskResponseCache:
                 hashlib.sha256(img.encode("utf-8")).hexdigest() for img in image_payloads
             ],
         }
+        if logprobs:
+            payload["logprobs"] = logprobs
         hasher.update(json.dumps(payload, sort_keys=True).encode("utf-8"))
         return hasher.hexdigest()
 
@@ -59,6 +62,7 @@ class DiskResponseCache:
             cached=True,
             model=str(data.get("model", "")),
             cost_usd=0.0,
+            token_logprobs=data.get("token_logprobs"),
         )
 
     def put(self, key: str, response: VLMResponse) -> None:
@@ -70,6 +74,8 @@ class DiskResponseCache:
             "output_tokens": response.output_tokens,
             "model": response.model,
         }
+        if response.token_logprobs is not None:
+            record["token_logprobs"] = response.token_logprobs
         with tmp_path.open("w", encoding="utf-8") as fh:
             json.dump(record, fh, ensure_ascii=False, indent=2)
         tmp_path.replace(path)

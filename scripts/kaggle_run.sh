@@ -176,6 +176,10 @@ for stage in $STAGES; do
       run ablation_nozoomreq python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
         --step-budget 4 --no-zoom-requirement $(limit_args "$LIMIT")
       score "outputs/agent_k4_nozoomreq_$SPLIT.jsonl"
+      # shellcheck disable=SC2046
+      run ablation_lpconf python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
+        --step-budget 4 --confidence-source logprob $(limit_args "$LIMIT")
+      score "outputs/agent_k4_lpconf_$SPLIT.jsonl"
       ;;
     *) echo "Unknown stage: $stage" >&2; exit 2 ;;
   esac

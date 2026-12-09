@@ -10,6 +10,18 @@ from look_closer.config import VLMConfig
 from look_closer.types import VLMResponse
 
 
+def _token_logprobs(choice) -> list[dict] | None:
+    content = getattr(getattr(choice, "logprobs", None), "content", None)
+    if not content:
+        return None
+    out = []
+    for item in content:
+        top = {alt.token: alt.logprob for alt in (item.top_logprobs or [])}
+        top.setdefault(item.token, item.logprob)
+        out.append({"token": item.token, "top": top})
+    return out
+
+
 class SpendCapExceededError(RuntimeError):
     """Raised when cumulative API spend reaches the configured hard cap."""
 
@@ -64,6 +76,7 @@ class OpenAICompatibleVLMClient:
                 temperature=self.cfg.temperature,
                 prompt=prompt,
                 image_payloads=image_data_uris,
+                logprobs=self.cfg.logprobs,
             )
             hit = self.cache.get(cache_key)
             if hit is not None:
@@ -80,12 +93,14 @@ class OpenAICompatibleVLMClient:
         for uri in image_data_uris:
             content.append({"type": "image_url", "image_url": {"url": uri}})
 
+        extra = {"logprobs": True, "top_logprobs": self.cfg.logprobs} if self.cfg.logprobs else {}
         t0 = time.perf_counter()
         completion = client.chat.completions.create(
             model=self.cfg.model,
             temperature=self.cfg.temperature,
             max_tokens=self.cfg.max_tokens,
             messages=[{"role": "user", "content": content}],
+            **extra,
         )
         elapsed = time.perf_counter() - t0
 
@@ -104,6 +119,7 @@ class OpenAICompatibleVLMClient:
             cached=False,
             model=self.cfg.model,
             cost_usd=cost,
+            token_logprobs=_token_logprobs(completion.choices[0]),
         )
         if self.cache is not None and cache_key is not None:
             self.cache.put(cache_key, resp)
