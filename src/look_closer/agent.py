@@ -44,17 +44,19 @@ def build_step_prompt(state: AgentState, grid_size: int = 3) -> str:
     return (
         "You are a budget-aware visual search agent answering a multiple-choice question "
         "about a high-resolution image.\n"
-        f"Image 1: full scene overview with a {grid_size}x{grid_size} grid (rows A-C, cols 1-3).\n"
-        "Image 2: current native-resolution crop.\n\n"
+        "Image 1: downscaled overview of the whole image; the red box marks your current view.\n"
+        f"Image 2: your current view at native resolution, with a {grid_size}x{grid_size} grid "
+        f"(rows A-{chr(ord('A') + grid_size - 1)} top to bottom, cols 1-{grid_size} left to right).\n"
+        "Zoom cells and zoom bboxes refer to Image 2 (the current view), not Image 1.\n\n"
         f"Question: {state.sample.question}\n"
         f"Options:\n{format_options(state.sample.options)}\n\n"
-        f"Current region (normalized [x1,y1,x2,y2]): {state.current_region.to_list()}\n"
+        f"Current view in whole-image coordinates [x1,y1,x2,y2]: {state.current_region.to_list()}\n"
         f"Steps remaining (including this step): {state.steps_remaining} / {state.step_budget}\n"
         f"Detector-confirmed entities so far: {confirmed}\n"
         f"Recent memory:\n{memory_block}\n\n"
         "Respond with ONLY one JSON object choosing one action:\n"
         '- {"action":"zoom","cell":"B2","reason":"..."}\n'
-        '- {"action":"zoom","bbox":[x1,y1,x2,y2],"reason":"..."}\n'
+        '- {"action":"zoom","bbox":[x1,y1,x2,y2],"reason":"..."}  (normalized within Image 2)\n'
         '- {"action":"back","reason":"..."}\n'
         '- {"action":"detect","phrase":"target object","reason":"..."}\n'
         '- {"action":"answer","option":"A","confidence":0.85,'
@@ -151,20 +153,23 @@ class VisualSearchAgent:
             cfg.agent, detector_threshold=cfg.detector.score_threshold
         )
         self._render_views = render_views or self._default_render_views
-        self._view_cache: tuple[str, Any, str] | None = None
+        self._view_cache: tuple[str, Any, Any] | None = None
 
     def _default_render_views(self, sample: Sample, region: BBox) -> tuple[list[str], Any]:
+        """Return [overview with current-region box, gridded crop] URIs and the clean crop."""
+        img_cfg = self.cfg.image
         if self._view_cache is None or self._view_cache[0] != sample.image_path:
             full_img = image_ops.open_image_rgb(sample.image_path)
-            overview = image_ops.resize_max_side(full_img, self.cfg.image.overview_max_side)
-            overview_grid = image_ops.draw_grid_overlay(overview, self.cfg.image.grid_size)
-            overview_uri = image_ops.encode_image_jpeg_b64(
-                overview_grid, self.cfg.image.jpeg_quality
-            )
-            self._view_cache = (sample.image_path, full_img, overview_uri)
-        _, full_img, overview_uri = self._view_cache
-        crop = image_ops.crop_region(full_img, region, max_side=self.cfg.image.crop_max_side)
-        uris = [overview_uri, image_ops.encode_image_jpeg_b64(crop, self.cfg.image.jpeg_quality)]
+            overview = image_ops.resize_max_side(full_img, img_cfg.overview_max_side)
+            self._view_cache = (sample.image_path, full_img, overview)
+        _, full_img, overview = self._view_cache
+        overview_marked = image_ops.draw_region_box(overview, region)
+        crop = image_ops.crop_region(full_img, region, max_side=img_cfg.crop_max_side)
+        crop_grid = image_ops.draw_grid_overlay(crop, img_cfg.grid_size)
+        uris = [
+            image_ops.encode_image_jpeg_b64(overview_marked, img_cfg.jpeg_quality),
+            image_ops.encode_image_jpeg_b64(crop_grid, img_cfg.jpeg_quality),
+        ]
         return uris, crop
 
     def _record_evidence(self, state: AgentState, crop_img: Any, note: str) -> EvidenceCrop:

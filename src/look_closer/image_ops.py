@@ -120,14 +120,30 @@ def draw_grid_overlay(image: Any, grid_size: int = 3) -> Any:
         draw.line([(x, 0), (x, h)], fill=(255, 255, 0), width=2)
         draw.line([(0, y), (w, y)], fill=(255, 255, 0), width=2)
 
+    from PIL import ImageFont
+
+    font = ImageFont.load_default(size=max(12, min(w, h) // 28))
+    pad = max(2, font.size // 6)
     for r in range(grid_size):
         for c in range(grid_size):
             label = f"{chr(ord('A') + r)}{c + 1}"
-            lx = int(round(w * c / grid_size)) + 6
-            ly = int(round(h * r / grid_size)) + 4
-            draw.rectangle([lx - 2, ly - 2, lx + 26, ly + 16], fill=(0, 0, 0))
-            draw.text((lx, ly), label, fill=(255, 255, 0))
+            lx = int(round(w * c / grid_size)) + 2 * pad
+            ly = int(round(h * r / grid_size)) + 2 * pad
+            bx1, by1, bx2, by2 = draw.textbbox((lx, ly), label, font=font)
+            draw.rectangle([bx1 - pad, by1 - pad, bx2 + pad, by2 + pad], fill=(0, 0, 0))
+            draw.text((lx, ly), label, fill=(255, 255, 0), font=font)
 
+    return canvas
+
+
+def draw_region_box(image: Any, region: BBox, width: int = 3) -> Any:
+    """Outline the normalized `region` in red on a copy of `image`."""
+    _, ImageDraw = _require_pil()
+    canvas = image.copy()
+    x1, y1, x2, y2 = region.to_pixels(canvas.width, canvas.height)
+    ImageDraw.Draw(canvas).rectangle(
+        [x1, y1, max(x1, x2 - 1), max(y1, y2 - 1)], outline=(255, 0, 0), width=width
+    )
     return canvas
 
 
