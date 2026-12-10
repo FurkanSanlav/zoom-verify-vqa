@@ -448,4 +448,5 @@ class VisualSearchAgent:
             steps=[vars(t) for t in state.traces],
             confidence_verbal=best_verbal,
             confidence_logprob=best_logprob,
+            gt_bboxes=[b.to_list() for b in sample.gt_bboxes],
         )

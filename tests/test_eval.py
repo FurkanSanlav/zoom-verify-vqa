@@ -32,7 +32,6 @@ class TestEvalAndData(unittest.TestCase):
         self.assertEqual(len(test1), 32)
         self.assertTrue(set(s.sample_id for s in dev1).isdisjoint(s.sample_id for s in test1))
 
-
     def test_error_taxonomy_classifies_four_modes(self) -> None:
         """Test error classification using four synthetic failure scenarios."""
         
@@ -68,7 +67,6 @@ class TestEvalAndData(unittest.TestCase):
         self.assertEqual(classify_error(perception_err), "perception")
         self.assertEqual(classify_error(verifier_err), "verifier")
         self.assertEqual(classify_error(stopping_err), "stopping")
-
 
     def test_summarize_results(self) -> None:
         records = [

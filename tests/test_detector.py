@@ -30,4 +30,3 @@ def test_stub_filters_by_threshold():
     assert detector.detect(None, " Glove ", score_threshold=0.5) == [strong]
     assert detector.detect(None, "unknown") == []
     
-    

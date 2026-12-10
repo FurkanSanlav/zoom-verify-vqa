@@ -87,5 +87,4 @@ def test_accumulated_evidence(state):
     assert decision.should_stop
     assert set(state.detected_phrases) == {"glove", "cup"}
     assert len(decision.auto_detections) == 2
-    
-    
+        

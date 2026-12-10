@@ -20,7 +20,7 @@ from urllib.request import urlopen
 
 from PIL import Image
 from look_closer.data import save_jsonl_manifest, grouped_dev_test_split
-from look_closer.types import Sample
+from look_closer.types import Sample, BBox
 
 
 VSTAR = "https://huggingface.co/datasets/craigwu/vstar_bench/resolve/main/"
@@ -49,6 +49,32 @@ def save_image(raw, dataset):
     return path.as_posix()
 
 
+def load_vstar_bboxes(row, image_size):
+    """Load and normalize the original V* target boxes."""
+
+    annotation_path = Path(row["image"]).with_suffix(".json").as_posix()
+
+    with urlopen(VSTAR + quote(annotation_path, safe="/"), timeout=20) as response:
+        annotation = json.load(response)
+
+    w, h = image_size
+    boxes = []
+
+    # Convert pixel [x, y, width, height] to normalized corner coordinates.
+    for x, y, bw, bh in annotation["bbox"]:
+        if bw <= 0 or bh <= 0:
+            raise ValueError(f"Invalid target box: {annotation_path}")
+
+        box = BBox(x / w, y / h, (x + bw) / w, (y + bh) / h).clamp()
+
+        if box.area() <= 0:
+            raise ValueError(f"Empty target box: {annotation_path}")
+
+        boxes.append(box)
+
+    return boxes
+
+
 def vstar_sample(row, raw) -> Sample:
     """Convert a V* Bench sample into the common sample format for the agent."""
     
@@ -70,6 +96,9 @@ def vstar_sample(row, raw) -> Sample:
     if len(options) < 2 or answer not in options:
         raise ValueError("Invalid V* options or answer")
 
+    with Image.open(io.BytesIO(raw)) as image:
+        boxes = load_vstar_bboxes(row, image.size)
+    
     return Sample(
         sample_id="vstar_" + str(row["question_id"]),
         dataset="vstar_bench",
@@ -78,7 +107,9 @@ def vstar_sample(row, raw) -> Sample:
         question="\n".join(question).strip(),
         options=options,
         answer=answer,
-        category=row["category"]
+        category=row["category"],
+        gt_bbox=boxes[0] if len(boxes) == 1 else None,
+        gt_bboxes=boxes
     )
 
 
