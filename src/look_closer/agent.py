@@ -87,6 +87,23 @@ def build_step_prompt(state, grid_size=3, answer_block=None):
     )
 
 
+def build_locate_prompt(state, grid_size=3):
+    """First-step prompt: only ask which grid cell holds the target, so the agent always zooms once."""
+    last_row = chr(ord("A") + grid_size - 1)
+    return (
+        "You are searching a high-resolution image for the object a multiple-choice question is about.\n"
+        "Image 1: downscaled overview of the whole image.\n"
+        f"Image 2: the whole image with a {grid_size}x{grid_size} grid "
+        f"(rows A-{last_row} top to bottom, cols 1-{grid_size} left to right).\n"
+        "The image is downscaled, so the object may be too small to see clearly. "
+        "Do not answer the question yet: choose the cell where the object most likely is, "
+        "and you will see that cell at full resolution next.\n\n"
+        f"Question: {state.sample.question}\n"
+        f"Options:\n{format_options(state.sample.options)}\n\n"
+        'Respond with ONLY JSON: {"action":"zoom","cell":"B2","reason":"..."}'
+    )
+
+
 def build_forced_answer_prompt(state):
     if state.memory:
         memory_lines = []
@@ -206,10 +223,14 @@ def parse_step_reply(text, option_letters, answer_block, image_cfg):
 
     Raises ValueError when the reply is not usable this step, so the caller can retry.
     """
-    action = parse_action(text, option_letters)
+    # Check the block before the option letter: a blocked answer often has no letter,
+    # and "Invalid option" would tell the model to add one instead of to zoom.
+    if answer_block:
+        data = _first_action_object(text.strip())
+        if str(data["action"]).strip().lower() == "answer":
+            raise ValueError(f"answer not allowed this step: {answer_block}")
 
-    if action.action == "answer" and answer_block:
-        raise ValueError(f"answer not allowed this step: {answer_block}")
+    action = parse_action(text, option_letters)
 
     if action.action != "zoom":
         return action, None
@@ -375,11 +396,17 @@ class VisualSearchAgent:
             return "you have not zoomed yet; zoom in on the target region first"
         return None
 
-    def _ask_for_action(self, state, images, answer_block, usage):
-        """Ask the VLM for one action; on an invalid reply, retry with the error appended."""
+    def _ask_for_action(self, state, images, answer_block, usage, locate=False):
+        """Ask the VLM for one action; on an invalid reply, retry with the error appended.
+
+        With `locate`, ask only where the target is; the reply must be a zoom.
+        """
         # Option keys are already upper-case letters, e.g. {"A", "B", "C", "D"}.
         option_letters = set(state.sample.options)
-        first_prompt = build_step_prompt(state, self.cfg.image.grid_size, answer_block)
+        if locate:
+            first_prompt = build_locate_prompt(state, self.cfg.image.grid_size)
+        else:
+            first_prompt = build_step_prompt(state, self.cfg.image.grid_size, answer_block)
         prompt = first_prompt
         tries = 1 + self.cfg.agent.parse_retries
 
@@ -390,6 +417,8 @@ class VisualSearchAgent:
                 action, zoom_box = parse_step_reply(
                     response.text, option_letters, answer_block, self.cfg.image
                 )
+                if locate and action.action != "zoom":
+                    raise ValueError("this step only chooses where to look; reply with a zoom action")
                 return response, action, zoom_box
             except ValueError as error:
                 last_error = error
@@ -501,7 +530,7 @@ class VisualSearchAgent:
         has_zoomed = False
         last_answer_rejected = False
 
-        while state.steps_remaining > 0:
+        while state.step < state.step_budget:
             state.step += 1
             images, crop = self._render_views(sample, state.current_region)
             # Save the view as evidence unless we are still looking at the same region.
@@ -509,7 +538,11 @@ class VisualSearchAgent:
                 self._record_evidence(state, crop, note=f"step {state.step} view")
 
             answer_block = self._answer_block(state, has_zoomed, last_answer_rejected)
-            response, action, zoom_box = self._ask_for_action(state, images, answer_block, usage)
+            # Step 1 only asks where the target is (Zoom-Refine style); with K=1 it must answer instead.
+            locate = self.cfg.agent.locate_first and state.step == 1 and state.step_budget > 1
+            response, action, zoom_box = self._ask_for_action(
+                state, images, answer_block, usage, locate
+            )
             if action is None:
                 continue
 
