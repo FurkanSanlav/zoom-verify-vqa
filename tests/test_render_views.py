@@ -1,14 +1,10 @@
 """The VLM sees the grid on the current crop; the detector gets the clean crop."""
 
-from __future__ import annotations
-
 import base64
 import io
 import json
-import tempfile
-import unittest
-from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from look_closer.agent import VisualSearchAgent, build_step_prompt
@@ -17,98 +13,120 @@ from look_closer.detector import StubDetector
 from look_closer.types import AgentState, BBox, Sample, VLMResponse
 
 RED = (255, 0, 0)
+BACKGROUND = (40, 90, 160)
 
 
-def _decode(uri: str) -> Image.Image:
-    return Image.open(io.BytesIO(base64.b64decode(uri.split(",", 1)[1]))).convert("RGB")
+def decode(uri):
+    """Turn a data URI sent to the VLM back into a PIL image."""
+    encoded = uri.split(",", 1)[1]
+    return Image.open(io.BytesIO(base64.b64decode(encoded))).convert("RGB")
 
 
-def _near(px: tuple[int, int, int], color: tuple[int, int, int], tol: int = 60) -> bool:
-    return all(abs(a - b) <= tol for a, b in zip(px, color))
+def is_near(pixel, color, tolerance=60):
+    for channel, target in zip(pixel, color):
+        if abs(channel - target) > tolerance:
+            return False
+    return True
 
 
-def _is_grid(px: tuple[int, int, int]) -> bool:
+def is_grid(pixel):
     # JPEG smears the thin yellow line; red and green both high is enough on a blue background.
-    return px[0] > 150 and px[1] > 150
+    return pixel[0] > 150 and pixel[1] > 150
+
+
+def has_grid_line_at(image, x, y):
+    """True if a grid line is within 2 pixels left or right of (x, y)."""
+    for nearby_x in range(x - 2, x + 3):
+        if is_grid(image.getpixel((nearby_x, y))):
+            return True
+    return False
 
 
 class RecordingVLM:
-    def __init__(self, actions: list[dict]) -> None:
-        self._actions = list(actions)
-        self.calls: list[list[str]] = []
+    """Fake VLM that returns the given actions in order and remembers the images it was sent."""
 
-    def generate(self, prompt: str, image_data_uris: list[str]) -> VLMResponse:
+    def __init__(self, actions):
+        self.actions = list(actions)
+        self.calls = []
+
+    def generate(self, prompt, image_data_uris):
         self.calls.append(image_data_uris)
-        return VLMResponse(text=json.dumps(self._actions.pop(0)))
+        return VLMResponse(text=json.dumps(self.actions.pop(0)))
 
 
-class TestRenderViews(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        path = Path(self.tmp.name) / "img.png"
-        Image.new("RGB", (3000, 2000), (40, 90, 160)).save(path)
-        self.sample = Sample("s", "vstar_bench", "test", str(path), "q?", {"A": "a", "B": "b"}, "A")
-        cfg = ProjectConfig()
-        cfg.agent.step_budget = 3
-        cfg.agent.use_detector_verifier = False
-        self.cfg = cfg
-
-    def tearDown(self) -> None:
-        self.tmp.cleanup()
-
-    def test_grid_on_crop_box_on_overview_detector_gets_clean_crop(self) -> None:
-        detector = StubDetector({})
-        seen: list[Image.Image] = []
-        orig = detector.detect
-
-        def spy(image, phrase, score_threshold=0.25):
-            seen.append(image)
-            return orig(image, phrase, score_threshold=score_threshold)
-
-        detector.detect = spy
-        vlm = RecordingVLM(
-            [
-                {"action": "zoom", "cell": "C3"},
-                {"action": "detect", "phrase": "thing"},
-                {"action": "answer", "option": "A", "confidence": 0.9},
-            ]
-        )
-        VisualSearchAgent(self.cfg, vlm, detector).run(self.sample)
-
-        overview, crop = (_decode(u) for u in vlm.calls[1])
-        cw, ch = crop.size
-        line_x = round(cw / 3)
-        self.assertTrue(any(_is_grid(crop.getpixel((x, ch // 2))) for x in range(line_x - 2, line_x + 3)))
-        ow, oh = overview.size
-        # Region after zooming C3 is the bottom-right cell (with overlap): its box edge is red,
-        # while the overview's own 1/3 lines carry no grid.
-        self.assertTrue(_near(overview.getpixel((ow - 2, oh - 2)), RED))
-        line_ox = round(ow / 3)
-        self.assertFalse(any(_is_grid(overview.getpixel((x, oh // 2))) for x in range(line_ox - 2, line_ox + 3)))
-        self.assertFalse(_near(overview.getpixel((ow // 6, oh // 6)), RED))
-
-        clean = seen[0]
-        self.assertEqual(clean.getpixel((clean.width // 3, clean.height // 2)), (40, 90, 160))
-
-    def test_second_zoom_is_relative_to_current_view(self) -> None:
-        vlm = RecordingVLM(
-            [
-                {"action": "zoom", "cell": "C3"},
-                {"action": "zoom", "cell": "A1"},
-                {"action": "answer", "option": "A", "confidence": 0.9},
-            ]
-        )
-        res = VisualSearchAgent(self.cfg, vlm, StubDetector({})).run(self.sample)
-        first, second = (BBox.from_list(r) for r in res.visited_regions[1:3])
-        self.assertGreaterEqual(second.x1, first.x1)
-        self.assertGreaterEqual(second.y1, first.y1)
-        self.assertLess(second.area(), first.area())
-
-    def test_prompt_says_cells_refer_to_current_view(self) -> None:
-        prompt = build_step_prompt(AgentState(sample=self.sample, step_budget=2))
-        self.assertIn("refer to Image 2", prompt)
-        self.assertIn("red box", prompt)
+@pytest.fixture
+def sample(tmp_path):
+    """A plain blue 3000x2000 image, so any yellow or red pixel was drawn by the agent."""
+    path = tmp_path / "img.png"
+    Image.new("RGB", (3000, 2000), BACKGROUND).save(path)
+    return Sample("s", "vstar_bench", "test", str(path), "q?", {"A": "a", "B": "b"}, "A")
 
 
-if __name__ == "__main__":
-    unittest.main()
+@pytest.fixture
+def cfg():
+    cfg = ProjectConfig()
+    cfg.agent.step_budget = 3
+    cfg.agent.use_detector_verifier = False
+    return cfg
+
+
+def test_grid_on_crop_box_on_overview_detector_gets_clean_crop(sample, cfg):
+    """Image 1 is the overview with a red box, Image 2 the crop with a grid, the detector a clean crop."""
+    detector = StubDetector({})
+    seen_by_detector = []
+    original_detect = detector.detect
+
+    # Wrap detect() so the test can see which image the detector received.
+    def spy(image, phrase, score_threshold=0.25):
+        seen_by_detector.append(image)
+        return original_detect(image, phrase, score_threshold=score_threshold)
+
+    detector.detect = spy
+    vlm = RecordingVLM(
+        [
+            {"action": "zoom", "cell": "C3"},
+            {"action": "detect", "phrase": "thing"},
+            {"action": "answer", "option": "A", "confidence": 0.9},
+        ]
+    )
+    VisualSearchAgent(cfg, vlm, detector).run(sample)
+
+    overview = decode(vlm.calls[1][0])
+    crop = decode(vlm.calls[1][1])
+
+    crop_width, crop_height = crop.size
+    assert has_grid_line_at(crop, round(crop_width / 3), crop_height // 2)
+
+    overview_width, overview_height = overview.size
+    # Region after zooming C3 is the bottom-right cell (with overlap): its box edge is red,
+    # while the overview's own 1/3 lines carry no grid.
+    assert is_near(overview.getpixel((overview_width - 2, overview_height - 2)), RED)
+    assert not has_grid_line_at(overview, round(overview_width / 3), overview_height // 2)
+    assert not is_near(overview.getpixel((overview_width // 6, overview_height // 6)), RED)
+
+    clean = seen_by_detector[0]
+    assert clean.getpixel((clean.width // 3, clean.height // 2)) == BACKGROUND
+
+
+def test_second_zoom_is_relative_to_current_view(sample, cfg):
+    """Zooming A1 after C3 picks the top-left of the C3 view, not of the whole image."""
+    vlm = RecordingVLM(
+        [
+            {"action": "zoom", "cell": "C3"},
+            {"action": "zoom", "cell": "A1"},
+            {"action": "answer", "option": "A", "confidence": 0.9},
+        ]
+    )
+    result = VisualSearchAgent(cfg, vlm, StubDetector({})).run(sample)
+    first = BBox.from_list(result.visited_regions[1])
+    second = BBox.from_list(result.visited_regions[2])
+    assert second.x1 >= first.x1
+    assert second.y1 >= first.y1
+    assert second.area() < first.area()
+
+
+def test_prompt_says_cells_refer_to_current_view(sample):
+    """The prompt tells the model that cells refer to Image 2 and the red box is the current view."""
+    prompt = build_step_prompt(AgentState(sample=sample, step_budget=2))
+    assert "refer to Image 2" in prompt
+    assert "red box" in prompt
