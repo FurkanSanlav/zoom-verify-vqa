@@ -7,7 +7,7 @@
 #   STAGES="baseline agent ablations" SPLIT=test bash scripts/kaggle_run.sh
 #
 # Environment overrides:
-#   STAGES       smoke | baseline | agent | ablations | all       (default: smoke)
+#   STAGES       smoke | baseline | agent | ablations | dev | all (default: smoke; all = baseline agent ablations)
 #   SPLIT        dev | test                                      (default: dev)
 #   LIMIT        max samples per run, empty = all                (default: empty; smoke uses 10)
 #   KS           step budgets for the agent stage                (default: "1 2 4 8")
@@ -217,6 +217,25 @@ for stage in $STAGES; do
       run ablation_lpconf python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
         --step-budget 4 --confidence-source logprob $(limit_args "$LIMIT")
       score "outputs/agent_k4_lpconf_$SPLIT.jsonl"
+      run ablation_nolocate python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
+        --step-budget 4 --no-locate-first $(limit_args "$LIMIT")
+      score "outputs/agent_k4_nolocate_$SPLIT.jsonl"
+      ;;
+    dev)
+      # Dev check on the 80 dev questions: which confidence source to use,
+      # and what the step-1 locate question adds. Always uses the dev split.
+      run dev_single_pass python scripts/run_baseline.py --config "$CONFIG" --mode single_pass \
+        --split dev $(limit_args "$LIMIT")
+      score "outputs/single_pass_dev.jsonl"
+      run dev_agent_k4 python scripts/run_agent.py --config "$CONFIG" --split dev \
+        --step-budget 4 $(limit_args "$LIMIT")
+      score "outputs/agent_k4_dev.jsonl"
+      run dev_agent_k4_lpconf python scripts/run_agent.py --config "$CONFIG" --split dev \
+        --step-budget 4 --confidence-source logprob $(limit_args "$LIMIT")
+      score "outputs/agent_k4_lpconf_dev.jsonl"
+      run dev_agent_k4_nolocate python scripts/run_agent.py --config "$CONFIG" --split dev \
+        --step-budget 4 --no-locate-first $(limit_args "$LIMIT")
+      score "outputs/agent_k4_nolocate_dev.jsonl"
       ;;
     *) echo "Unknown stage: $stage" >&2; exit 2 ;;
   esac
