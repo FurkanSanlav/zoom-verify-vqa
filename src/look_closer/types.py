@@ -184,7 +184,8 @@ class AgentState:
 
     @property
     def steps_remaining(self):
-        return max(0, self.step_budget - self.step)
+        """Steps left, counting the current one (on step 1 of 4 this is 4)."""
+        return max(0, self.step_budget - self.step + 1)
 
 
 @dataclass
