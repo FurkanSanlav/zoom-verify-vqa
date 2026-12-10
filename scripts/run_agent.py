@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Run the budget-aware visual search agent (supports K sweep & ablation flags)."""
 
-from __future__ import annotations
-
 import argparse
 import json
 import sys
 from pathlib import Path
 
+# Let the script import look_closer when run directly, without installing the package.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from look_closer.agent import VisualSearchAgent
@@ -18,7 +17,7 @@ from look_closer.detector import build_detector
 from look_closer.vlm_client import OpenAICompatibleVLMClient
 
 
-def main() -> None:
+def main():
     parser = argparse.ArgumentParser(description="Run Look Closer agent on a benchmark split.")
     parser.add_argument("--config", default="configs/default.yaml")
     parser.add_argument("--split", choices=["dev", "test"], default="test")
@@ -56,6 +55,7 @@ def main() -> None:
     if args.confidence_source is not None:
         cfg.agent.confidence_source = args.confidence_source
 
+    # The arm name says which settings produced a results file, e.g. agent_k4_nodet.
     arm_parts = [f"agent_k{cfg.agent.step_budget}"]
     if not cfg.agent.use_detector_verifier:
         arm_parts.append("nodet")
@@ -75,21 +75,23 @@ def main() -> None:
     )
     cache = DiskResponseCache(cfg.paths.cache_dir)
     vlm = OpenAICompatibleVLMClient(cfg.vlm, cache=cache)
-    detector = build_detector(cfg.detector) if cfg.agent.use_detector_verifier else None
+    detector = None
+    if cfg.agent.use_detector_verifier:
+        detector = build_detector(cfg.detector)
     agent = VisualSearchAgent(cfg=cfg, vlm=vlm, detector=detector)
 
-    out_path = (
-        Path(args.output)
-        if args.output
-        else Path(cfg.paths.output_dir) / f"{arm_name}_{args.split}.jsonl"
-    )
+    if args.output:
+        out_path = Path(args.output)
+    else:
+        out_path = Path(cfg.paths.output_dir) / f"{arm_name}_{args.split}.jsonl"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with out_path.open("w", encoding="utf-8") as fh:
+    with out_path.open("w", encoding="utf-8") as f:
         for sample in samples:
             result = agent.run(sample, arm=arm_name)
-            fh.write(json.dumps(result.to_dict(), ensure_ascii=False) + "\n")
-            fh.flush()
+            f.write(json.dumps(result.to_dict(), ensure_ascii=False) + "\n")
+            # Write each line to disk right away, so a stopped run keeps its results.
+            f.flush()
 
     print(f"Saved {len(samples)} results for {arm_name} to {out_path}")
 
