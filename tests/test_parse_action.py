@@ -104,3 +104,14 @@ def test_exhausted_retries_log_parse_error_and_use_step():
     assert result.steps[0]["action"] == "parse_error"
     assert result.stop_reason == "forced_at_budget"
     assert result.vlm_calls == 3
+
+
+def test_bbox_in_pixels_is_retried():
+    """A zoom box in pixels collapses to a point after clamping, so it is asked again."""
+    pixel_box = json.dumps({"action": "zoom", "bbox": [120, 40, 300, 200]})
+    answer = json.dumps({"action": "answer", "option": "A", "confidence": 0.9})
+    agent, vlm = make_agent([pixel_box, answer], budget=1)
+    result = agent.run(make_sample())
+    assert "is too small" in vlm.prompts[1]
+    assert result.prediction == "A"
+    assert result.vlm_calls == 2
