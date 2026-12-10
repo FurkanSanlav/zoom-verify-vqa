@@ -8,10 +8,10 @@ from __future__ import annotations
 import json
 import random
 from collections import defaultdict
-from dataclasses import replace
 from pathlib import Path
 
 from look_closer.types import BBox, Sample
+from dataclasses import replace
 
 
 def stratified_dev_test_split(

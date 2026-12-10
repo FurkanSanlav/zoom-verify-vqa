@@ -19,9 +19,9 @@ from urllib.parse import quote
 from urllib.request import urlopen
 
 from PIL import Image
+from look_closer.data import save_jsonl_manifest, grouped_dev_test_split
+from look_closer.types import Sample
 
-from look_closer.data import grouped_dev_test_split, save_jsonl_manifest
-from look_closer.types import BBox, Sample
 
 VSTAR = "https://huggingface.co/datasets/craigwu/vstar_bench/resolve/main/"
 HR = "https://huggingface.co/datasets/DreamMr/HR-Bench/resolve/main/"
@@ -49,25 +49,7 @@ def save_image(raw, dataset):
     return path.as_posix()
 
 
-def vstar_gt_bbox(annotation, raw) -> BBox | None:
-    """Union of the annotated target boxes ([x, y, w, h] pixels), normalized to the image."""
-
-    boxes = annotation.get("bbox") or []
-    if not boxes:
-        return None
-
-    with Image.open(io.BytesIO(raw)) as image:
-        width, height = image.size
-
-    return BBox(
-        min(x for x, _, _, _ in boxes) / width,
-        min(y for _, y, _, _ in boxes) / height,
-        max(x + w for x, _, w, _ in boxes) / width,
-        max(y + h for _, y, _, h in boxes) / height,
-    ).clamp()
-
-
-def vstar_sample(row, raw, annotation=None) -> Sample:
+def vstar_sample(row, raw) -> Sample:
     """Convert a V* Bench sample into the common sample format for the agent."""
     
     lines = row["text"].splitlines()
@@ -96,8 +78,7 @@ def vstar_sample(row, raw, annotation=None) -> Sample:
         question="\n".join(question).strip(),
         options=options,
         answer=answer,
-        category=row["category"],
-        gt_bbox=vstar_gt_bbox(annotation, raw) if annotation else None,
+        category=row["category"]
     )
 
 
@@ -132,22 +113,16 @@ def load_vstar(limit: int):
 
     for row in rows:
         with urlopen(VSTAR + quote(row["image"], safe="/"), timeout=20) as response:
-            raw = response.read()
-        annotation_path = row["image"].rsplit(".", 1)[0] + ".json"
-        with urlopen(VSTAR + quote(annotation_path, safe="/"), timeout=20) as response:
-            annotation = json.load(response)
-        yield vstar_sample(row, raw, annotation)
+            yield vstar_sample(row, response.read())
 
 
 def load_hr(version, limit):
     csv.field_size_limit(64 * 1024 * 1024) # 64 MiB per field
 
-    with (
-        urlopen(HR + f"hr_bench_{version}.tsv", timeout=20) as response,
-        io.TextIOWrapper(response, encoding="utf-8-sig", newline="") as text,
-    ):
-        for row in islice(csv.DictReader(text, delimiter="\t"), limit):
-            yield hr_sample(row, version)
+    with urlopen(HR + f"hr_bench_{version}.tsv", timeout=20) as response:
+        with io.TextIOWrapper(response, encoding="utf-8-sig", newline="") as text:
+            for row in islice(csv.DictReader(text, delimiter="\t"), limit):
+                yield hr_sample(row, version)
 
 
 def main():

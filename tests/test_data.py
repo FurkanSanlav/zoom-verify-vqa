@@ -1,4 +1,4 @@
-from look_closer.data import grouped_dev_test_split, stratified_dev_test_split
+from look_closer.data import stratified_dev_test_split, grouped_dev_test_split
 from look_closer.types import Sample
 
 

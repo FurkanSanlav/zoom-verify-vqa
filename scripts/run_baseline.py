@@ -71,7 +71,7 @@ def run_sample(
         conf = parsed.confidence
         stop_reason = "single_call_ok"
     except ValueError:
-        pred = min(valid_opts) if valid_opts else ""
+        pred = sorted(valid_opts)[0] if valid_opts else ""
         conf = 0.0
         stop_reason = "parse_fallback"
 
