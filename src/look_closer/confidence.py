@@ -1,19 +1,13 @@
 """Answer confidence from token log-probabilities instead of the model's verbalized number."""
 
-from __future__ import annotations
-
 import math
 import re
-from typing import Any
 
-_OPTION_VALUE = re.compile(r'"option"\s*:\s*"\s*([A-Za-z])')
+# Finds the letter in  "option":"B"  (spaces are allowed around the colon and the quote).
+OPTION_PATTERN = re.compile(r'"option"\s*:\s*"\s*([A-Za-z])')
 
 
-def option_probability(
-    token_logprobs: list[dict[str, Any]] | None,
-    chosen: str,
-    valid_options: set[str],
-) -> float | None:
+def option_probability(token_logprobs, chosen, valid_options):
     """Probability of `chosen` renormalized over the valid option letters.
 
     Looks at the token that emits the letter in `"option":"X"` and sums the top-k
@@ -22,34 +16,54 @@ def option_probability(
     """
     if not token_logprobs:
         return None
-    tokens = [str(t.get("token", "")) for t in token_logprobs]
-    match = _OPTION_VALUE.search("".join(tokens))
+
+    # Rebuild the reply from its tokens and find the character position of the letter.
+    tokens = []
+    for item in token_logprobs:
+        tokens.append(str(item.get("token", "")))
+    match = OPTION_PATTERN.search("".join(tokens))
     if match is None:
         return None
+    letter_position = match.start(1)
 
-    target = match.start(1)
-    start = 0
-    for idx, tok in enumerate(tokens):
-        if start <= target < start + len(tok):
+    # Find the token that contains that character, and where that token starts.
+    token_index = None
+    token_start = 0
+    for index, token in enumerate(tokens):
+        if token_start <= letter_position < token_start + len(token):
+            token_index = index
             break
-        start += len(tok)
-    else:
+        token_start += len(token)
+    if token_index is None:
         return None
 
-    prefix = tokens[idx][: target - start]
-    valid = {o.upper() for o in valid_options}
-    mass: dict[str, float] = {}
-    for alt, logprob in (token_logprobs[idx].get("top") or {}).items():
-        if not alt.startswith(prefix) or len(alt) <= len(prefix):
-            continue
-        letter = alt[len(prefix)].upper()
-        rest = alt[len(prefix) + 1 :]
-        if letter not in valid or (rest and rest[0].isalnum()):
-            continue
-        mass[letter] = mass.get(letter, 0.0) + math.exp(float(logprob))
+    # A token can hold more than the letter, e.g. '":"B'. An alternative only competes
+    # for the same position if it starts with the same text before the letter.
+    prefix = tokens[token_index][: letter_position - token_start]
 
-    total = sum(mass.values())
+    letters = set()
+    for option in valid_options:
+        letters.add(option.upper())
+
+    # Add up the probability of each valid letter among the top alternatives.
+    probability_of = {}
+    alternatives = token_logprobs[token_index].get("top") or {}
+    for alternative, logprob in alternatives.items():
+        if not alternative.startswith(prefix) or len(alternative) <= len(prefix):
+            continue
+        letter = alternative[len(prefix)].upper()
+        after_letter = alternative[len(prefix) + 1 :]
+        if letter not in letters:
+            continue
+        # Skip words that merely start with a letter, e.g. "Blue".
+        if after_letter and after_letter[0].isalnum():
+            continue
+        probability = math.exp(float(logprob))
+        probability_of[letter] = probability_of.get(letter, 0.0) + probability
+
+    total = sum(probability_of.values())
     chosen = chosen.strip().upper()
-    if total <= 0.0 or chosen not in mass:
+    if total <= 0.0 or chosen not in probability_of:
         return None
-    return mass[chosen] / total
+    # The chosen letter's share among the valid letters only.
+    return probability_of[chosen] / total
