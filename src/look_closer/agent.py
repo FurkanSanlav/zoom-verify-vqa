@@ -19,6 +19,9 @@ from look_closer.types import (
 )
 from look_closer.verifier import EvidenceVerifier
 
+# Smallest zoom box, as a fraction of the current view's width and height.
+MIN_ZOOM_SIZE = 0.05
+
 
 def format_options(options):
     lines = []
@@ -236,6 +239,15 @@ def parse_step_reply(text, option_letters, answer_block, image_cfg):
         return action, None
 
     if action.cell is None:
+        # The model sometimes writes pixel coordinates; clamped to [0, 1] they collapse into a
+        # sliver or a point, which the VLM server rejects, so ask again instead.
+        width = action.bbox.x2 - action.bbox.x1
+        height = action.bbox.y2 - action.bbox.y1
+        if width < MIN_ZOOM_SIZE or height < MIN_ZOOM_SIZE:
+            raise ValueError(
+                f"zoom bbox {action.bbox.to_list()} is too small; give [x1,y1,x2,y2] as fractions "
+                f"of Image 2 between 0 and 1, at least {MIN_ZOOM_SIZE} wide and tall"
+            )
         return action, action.bbox
 
     # Converting here means a cell outside the grid (e.g. "D4") is retried like bad JSON.
@@ -420,7 +432,7 @@ class VisualSearchAgent:
                 if locate and action.action != "zoom":
                     raise ValueError("this step only chooses where to look; reply with a zoom action")
                 return response, action, zoom_box
-            except ValueError as error:
+            except (ValueError, TypeError) as error:
                 last_error = error
                 # Tell the model what was wrong and ask again.
                 prompt = (
@@ -509,7 +521,7 @@ class VisualSearchAgent:
         option_letters = set(state.sample.options)
         try:
             action = parse_action(response.text, option_letters)
-        except ValueError:
+        except (ValueError, TypeError):
             # Unreadable reply: pick the first option (usually "A") with zero confidence.
             first_option = min(option_letters)
             return FinalAnswer(option=first_option, confidence=0.0)
