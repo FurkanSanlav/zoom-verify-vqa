@@ -131,6 +131,40 @@ class TestAgentAndCache(unittest.TestCase):
         self.assertEqual(res.stop_reason, "budget_exhausted")
         self.assertEqual(res.vlm_calls, 2)
 
+    def _run_forced(self, forced_reply):
+        """Budget of 1 spent on a zoom, so the agent must ask for a forced answer."""
+        cfg = ProjectConfig()
+        cfg.agent.step_budget = 1
+        zoom = json.dumps({"action": "zoom", "cell": "B2", "reason": "look closer"})
+        agent = VisualSearchAgent(
+            cfg=cfg,
+            vlm=FakeVLM([zoom, forced_reply]),
+            detector=StubDetector({}),
+            render_views=_dummy_render,
+        )
+        return agent.run(self._sample())
+
+    def test_forced_answer_uses_the_models_answer(self) -> None:
+        reply = json.dumps({"action": "answer", "option": "B", "confidence": 0.7})
+        res = self._run_forced(reply)
+        self.assertEqual(res.stop_reason, "forced_at_budget")
+        self.assertEqual(res.prediction, "B")
+        self.assertEqual(res.confidence, 0.7)
+        self.assertEqual(res.vlm_calls, 2)
+
+    def test_forced_answer_falls_back_when_model_does_not_answer(self) -> None:
+        reply = json.dumps({"action": "zoom", "cell": "A1", "reason": "still searching"})
+        res = self._run_forced(reply)
+        self.assertEqual(res.stop_reason, "forced_at_budget")
+        self.assertEqual(res.prediction, "A")
+        self.assertIsNone(res.confidence)
+
+    def test_forced_answer_falls_back_on_unreadable_reply(self) -> None:
+        res = self._run_forced("I am not sure.")
+        self.assertEqual(res.stop_reason, "forced_at_budget")
+        self.assertEqual(res.prediction, "A")
+        self.assertEqual(res.confidence, 0.0)
+
     def test_disk_cache_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             cache = DiskResponseCache(tmpdir)
