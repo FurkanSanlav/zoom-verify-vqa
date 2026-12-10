@@ -52,7 +52,9 @@ def run_agent(cfg, vlm):
 def test_answer_before_zoom_is_retried_then_zoom_then_answer():
     """An answer before any zoom is refused and asked again; the agent then zooms and answers."""
     vlm = ScriptedVLM([ANSWER_A, ZOOM, ANSWER_A])
-    result = run_agent(make_config(4), vlm)
+    cfg = make_config(4)
+    cfg.agent.locate_first = False  # this test checks the free choice on step 1
+    result = run_agent(cfg, vlm)
     assert '"action":"answer"' not in vlm.prompts[0]
     assert "not zoomed yet" in vlm.prompts[0]
     assert "answer not allowed" in vlm.prompts[1]
@@ -67,7 +69,9 @@ def test_answer_before_zoom_is_retried_then_zoom_then_answer():
 def test_requirement_off_allows_immediate_answer():
     """With the zoom requirement turned off, the first answer is accepted."""
     vlm = ScriptedVLM([ANSWER_A])
-    result = run_agent(make_config(4, require_zoom=False), vlm)
+    cfg = make_config(4, require_zoom=False)
+    cfg.agent.locate_first = False  # this test checks the free choice on step 1
+    result = run_agent(cfg, vlm)
     assert result.vlm_calls == 1
     assert result.prediction == "A"
 
@@ -102,3 +106,35 @@ def test_prompt_has_no_placeholder_entity():
     prompt = build_step_prompt(AgentState(sample=make_sample(), step_budget=1))
     assert "obj1" not in prompt
     assert "target_entities" in prompt
+
+
+def test_locate_first_then_normal_loop():
+    """Step 1 only accepts a zoom; step 2 refuses an answer before zooming; the counter counts the current step."""
+    answer_without_letter = {"action": "answer", "reason": "I cannot see it"}
+    vlm = ScriptedVLM([ANSWER_A, ANSWER_A, answer_without_letter, ZOOM, ANSWER_A])
+    result = run_agent(make_config(4), vlm)
+
+    # Step 1 (locate): both answers are refused and the model is told to zoom, so the step is lost.
+    assert "Do not answer the question yet" in vlm.prompts[0]
+    assert "zoom in on the target region first" in vlm.prompts[1]
+    # Step 2 (normal loop): still no zoom, so the answer is blocked with the right message.
+    assert "Steps remaining (including this step): 3 / 4" in vlm.prompts[2]
+    assert "answer not allowed" in vlm.prompts[3]
+    assert "Invalid option" not in vlm.prompts[3]
+
+    actions = []
+    for step in result.steps:
+        actions.append(step["action"])
+    assert actions == ["parse_error", "zoom", "answer"]
+    assert result.stop_reason == "verified_confidence_and_detector"
+
+
+def test_locate_first_zooms_into_chosen_cell():
+    """The cell the model picks on step 1 becomes the first zoomed region."""
+    vlm = ScriptedVLM([{"action": "zoom", "cell": "C3"}, ANSWER_A])
+    result = run_agent(make_config(4), vlm)
+    first_zoom = BBox.from_list(result.visited_regions[1])
+    # C3 is the bottom-right cell, so the zoom starts past the middle of the image.
+    assert first_zoom.x1 > 0.5
+    assert first_zoom.y1 > 0.5
+    assert result.vlm_calls == 2
