@@ -1,7 +1,5 @@
 """YAML configuration loading with safe parsing and env-based secret resolution."""
 
-from __future__ import annotations
-
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,14 +22,16 @@ class VLMConfig:
     spend_cap_usd: float = 10.0
     logprobs: int = 0
 
-    def resolve_api_key(self) -> str:
+    def resolve_api_key(self):
         """Read API key from environment (never hardcoded in YAML or source)."""
-        val = os.getenv(self.api_key_env, "")
-        if val:
-            return val
-        if self.base_url.startswith("http://127.0.0.1") or self.base_url.startswith(
+        key = os.getenv(self.api_key_env, "")
+        if key:
+            return key
+        # A local vLLM server accepts any key, so none needs to be set.
+        is_local = self.base_url.startswith("http://127.0.0.1") or self.base_url.startswith(
             "http://localhost"
-        ):
+        )
+        if is_local:
             return "EMPTY"
         raise RuntimeError(
             f"Missing required environment variable '{self.api_key_env}' for VLM endpoint "
@@ -70,6 +70,7 @@ class AgentConfig:
 
 @dataclass
 class DataConfig:
+    # Each config gets its own list (a plain list default would be shared).
     datasets: list[str] = field(
         default_factory=lambda: ["vstar_bench", "hr_bench_4k", "hr_bench_8k"]
     )
@@ -94,12 +95,12 @@ class ProjectConfig:
     paths: PathsConfig = field(default_factory=PathsConfig)
 
 
-def load_config(path: str | Path) -> ProjectConfig:
+def load_config(path):
     """Load a ProjectConfig safely from YAML (uses yaml.safe_load)."""
     load_dotenv(override=False)
     cfg_path = Path(path).resolve()
-    with cfg_path.open("r", encoding="utf-8") as fh:
-        raw = yaml.safe_load(fh) or {}
+    with cfg_path.open("r", encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
     if not isinstance(raw, dict):
         raise TypeError(f"Expected YAML mapping in {cfg_path}")
     return ProjectConfig(
