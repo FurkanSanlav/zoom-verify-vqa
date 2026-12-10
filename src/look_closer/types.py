@@ -1,11 +1,11 @@
 """Shared data contracts between Track A (Agent/Infra) and Track B (Tools/Data/Eval)."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass, field
-from typing import Any, Literal
 
-ActionType = Literal["zoom", "back", "detect", "answer"]
+
+def _clip(value):
+    """Keep a coordinate inside [0, 1]."""
+    return max(0.0, min(1.0, float(value)))
 
 
 @dataclass(frozen=True)
@@ -17,61 +17,64 @@ class BBox:
     x2: float
     y2: float
 
-    def clamp(self) -> BBox:
-        x1 = max(0.0, min(1.0, float(self.x1)))
-        y1 = max(0.0, min(1.0, float(self.y1)))
-        x2 = max(0.0, min(1.0, float(self.x2)))
-        y2 = max(0.0, min(1.0, float(self.y2)))
+    def clamp(self):
+        """Return a copy inside the image, with x1 <= x2 and y1 <= y2."""
+        x1 = _clip(self.x1)
+        y1 = _clip(self.y1)
+        x2 = _clip(self.x2)
+        y2 = _clip(self.y2)
+        # Swap corners that were given in the wrong order.
         if x2 < x1:
             x1, x2 = x2, x1
         if y2 < y1:
             y1, y2 = y2, y1
-        return BBox(x1=x1, y1=y1, x2=x2, y2=y2)
+        return BBox(x1, y1, x2, y2)
 
-    def area(self) -> float:
-        return max(0.0, self.x2 - self.x1) * max(0.0, self.y2 - self.y1)
+    def area(self):
+        width = max(0.0, self.x2 - self.x1)
+        height = max(0.0, self.y2 - self.y1)
+        return width * height
 
-    def iou(self, other: BBox) -> float:
-        ix1 = max(self.x1, other.x1)
-        iy1 = max(self.y1, other.y1)
-        ix2 = min(self.x2, other.x2)
-        iy2 = min(self.y2, other.y2)
-        inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
-        union = self.area() + other.area() - inter
-        return inter / union if union > 0.0 else 0.0
-
-    def intersection_over_target(self, target: BBox) -> float:
+    def intersection_over_target(self, target):
         """Fraction of `target` area covered by this box (useful for search-hit checks)."""
-        t_area = target.area()
-        if t_area <= 0.0:
+        target_area = target.area()
+        if target_area <= 0.0:
             return 0.0
-        ix1 = max(self.x1, target.x1)
-        iy1 = max(self.y1, target.y1)
-        ix2 = min(self.x2, target.x2)
-        iy2 = min(self.y2, target.y2)
-        inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
-        return inter / t_area
+        overlap = BBox(
+            max(self.x1, target.x1),
+            max(self.y1, target.y1),
+            min(self.x2, target.x2),
+            min(self.y2, target.y2),
+        )
+        return overlap.area() / target_area
 
-    def to_pixels(self, width: int, height: int) -> tuple[int, int, int, int]:
-        c = self.clamp()
-        px1 = round(c.x1 * width)
-        py1 = round(c.y1 * height)
-        px2 = max(px1 + 1, round(c.x2 * width))
-        py2 = max(py1 + 1, round(c.y2 * height))
-        return (px1, py1, min(width, px2), min(height, py2))
+    def to_pixels(self, width, height):
+        """Integer pixel corners for cropping, at least 1 pixel wide and tall."""
+        box = self.clamp()
+        left = round(box.x1 * width)
+        top = round(box.y1 * height)
+        right = max(left + 1, round(box.x2 * width))
+        bottom = max(top + 1, round(box.y2 * height))
+        return (left, top, min(width, right), min(height, bottom))
 
-    def to_list(self) -> list[float]:
+    def to_list(self):
+        """Rounded [x1, y1, x2, y2] for JSON output."""
         return [round(self.x1, 4), round(self.y1, 4), round(self.x2, 4), round(self.y2, 4)]
 
-    @classmethod
-    def full(cls) -> BBox:
-        return cls(0.0, 0.0, 1.0, 1.0)
+    # The two methods below make a new box without needing an existing one:
+    # BBox.full() and BBox.from_list([...]).
+    @staticmethod
+    def full():
+        """The whole image."""
+        return BBox(0.0, 0.0, 1.0, 1.0)
 
-    @classmethod
-    def from_list(cls, vals: list[float] | tuple[float, ...]) -> BBox:
-        if len(vals) != 4:
-            raise ValueError(f"Expected 4 bbox values, got {len(vals)}")
-        return cls(float(vals[0]), float(vals[1]), float(vals[2]), float(vals[3])).clamp()
+    @staticmethod
+    def from_list(values):
+        """Build a clamped box from [x1, y1, x2, y2], e.g. read from JSON."""
+        if len(values) != 4:
+            raise ValueError(f"Expected 4 bbox values, got {len(values)}")
+        box = BBox(float(values[0]), float(values[1]), float(values[2]), float(values[3]))
+        return box.clamp()
 
 
 @dataclass(frozen=True)
@@ -82,7 +85,7 @@ class Detection:
     score: float
     bbox: BBox  # Normalized relative to the crop passed to detect()
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self):
         return {"label": self.label, "score": round(self.score, 4), "bbox": self.bbox.to_list()}
 
 
@@ -94,7 +97,7 @@ class EvidenceCrop:
     region: BBox  # Global normalized bbox in original image
     note: str = ""
     detections: list[Detection] = field(default_factory=list)
-    crop_image: Any = None  # Optional PIL.Image kept in memory during episode
+    crop_image: object = None  # Optional PIL.Image kept in memory during episode
 
 
 @dataclass(frozen=True)
@@ -117,7 +120,7 @@ class Sample:
 class Action:
     """Structured action parsed from the VLM's JSON response."""
 
-    action: ActionType
+    action: str  # "zoom", "back", "detect" or "answer"
     cell: str | None = None
     bbox: BBox | None = None
     phrase: str | None = None
@@ -138,7 +141,7 @@ class VLMResponse:
     cached: bool = False
     model: str = ""
     cost_usd: float = 0.0
-    token_logprobs: list[dict[str, Any]] | None = None
+    token_logprobs: list | None = None
 
 
 @dataclass
@@ -148,9 +151,9 @@ class StepTrace:
     step: int
     region: list[float]
     action: str
-    args: dict[str, Any]
+    args: dict
     reason: str
-    detections: list[dict[str, Any]] = field(default_factory=list)
+    detections: list = field(default_factory=list)
     verifier_note: str = ""
     input_tokens: int = 0
     output_tokens: int = 0
@@ -165,6 +168,7 @@ class AgentState:
     sample: Sample
     step_budget: int
     step: int = 0
+    # Every new state gets its own list, starting at the full image.
     region_stack: list[BBox] = field(default_factory=lambda: [BBox.full()])
     visited_regions: list[BBox] = field(default_factory=lambda: [BBox.full()])
     evidence_crops: list[EvidenceCrop] = field(default_factory=list)
@@ -172,12 +176,14 @@ class AgentState:
     detected_phrases: dict[str, list[Detection]] = field(default_factory=dict)
     traces: list[StepTrace] = field(default_factory=list)
 
+    # @property lets these be read like fields: state.current_region, state.steps_remaining.
     @property
-    def current_region(self) -> BBox:
+    def current_region(self):
+        """The view the agent is looking at now (top of the zoom stack)."""
         return self.region_stack[-1]
 
     @property
-    def steps_remaining(self) -> int:
+    def steps_remaining(self):
         return max(0, self.step_budget - self.step)
 
 
@@ -202,12 +208,12 @@ class RunResult:
     cost_usd: float
     visited_regions: list[list[float]]
     gt_bbox: list[float] | None
-    steps: list[dict[str, Any]]
+    steps: list
     confidence_verbal: float | None = None
     confidence_logprob: float | None = None
     gt_bboxes: list[list[float]] = field(default_factory=list)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self):
         return {
             "sample_id": self.sample_id,
             "dataset": self.dataset,
