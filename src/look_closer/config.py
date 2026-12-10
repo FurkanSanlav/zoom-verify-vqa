@@ -66,6 +66,7 @@ class AgentConfig:
     parse_retries: int = 1
     require_zoom_before_answer: bool = True
     confidence_source: str = "verbal"
+    locate_first: bool = True
 
 
 @dataclass

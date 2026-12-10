@@ -41,6 +41,7 @@ agent:
   parse_retries: 1 # extra VLM call per step when the reply is not a valid action
   require_zoom_before_answer: true # answer only after >=1 zoom, unless on the last step
   confidence_source: "verbal" # "verbal" (model's stated number) | "logprob" (option-token probability)
+  locate_first: true # step 1 only asks which cell holds the target, then zooms there
 
 data:
   datasets:
