@@ -41,7 +41,7 @@ class VLMConfig:
 
 @dataclass
 class ImageConfig:
-    overview_max_side: int = 512
+    overview_max_side: int = 1024
     crop_max_side: int = 1024
     grid_size: int = 3
     cell_overlap: float = 0.15
