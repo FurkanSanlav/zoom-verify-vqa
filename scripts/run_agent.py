@@ -14,7 +14,7 @@ from look_closer.cache import DiskResponseCache
 from look_closer.config import load_config
 from look_closer.data import load_dataset_split
 from look_closer.detector import build_detector
-from look_closer.vlm_client import OpenAICompatibleVLMClient
+from look_closer.vlm_client import OpenAICompatibleVLMClient, SpendCapExceededError
 
 
 def main():
@@ -95,14 +95,27 @@ def main():
         out_path = Path(cfg.paths.output_dir) / f"{arm_name}_{args.split}.jsonl"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
+    failed = []
     with out_path.open("w", encoding="utf-8") as f:
         for sample in samples:
-            result = agent.run(sample, arm=arm_name)
+            try:
+                result = agent.run(sample, arm=arm_name)
+            except SpendCapExceededError:
+                # Out of budget: every later question would fail too, so stop the run.
+                raise
+            except Exception as error:  # noqa: BLE001 (safety net: one bad question must not stop a 3-hour run)
+                # Skip this question but keep the run going; the count is printed at the end.
+                failed.append(sample.sample_id)
+                print(f"FAILED {sample.sample_id}: {error}")
+                continue
             f.write(json.dumps(result.to_dict(), ensure_ascii=False) + "\n")
             # Write each line to disk right away, so a stopped run keeps its results.
             f.flush()
 
-    print(f"Saved {len(samples)} results for {arm_name} to {out_path}")
+    saved = len(samples) - len(failed)
+    print(f"Saved {saved} results for {arm_name} to {out_path}")
+    if failed:
+        print(f"Failed questions: {len(failed)} ({', '.join(failed)})")
 
 
 if __name__ == "__main__":
