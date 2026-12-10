@@ -50,10 +50,20 @@ def classify_error(record: dict[str, Any], coverage_threshold = 0.5) -> str:
         for s in steps
     )
 
-    gt_raw = record.get("gt_bbox")
-    if gt_raw is not None:
-        gt_box = BBox.from_list(gt_raw)
-        hit = any(crop.intersection_over_target(gt_box) >= coverage_threshold for crop in zoomed_crops)
+    gt_boxes = record.get("gt_bboxes") or []
+    
+    if not gt_boxes and record.get("gt_bbox") is not None:
+        gt_boxes = [record["gt_bbox"]]
+    
+    if gt_boxes:
+        # Each target must be covered by at least one zoomed crop.
+        hit = all(
+            any(
+                crop.intersection_over_target(BBox.from_list(box)) >= coverage_threshold
+                for crop in zoomed_crops
+            )
+            for box in gt_boxes
+        )
         if not hit:
             if not zoomed_crops and stop_reason != "forced_at_budget":
                 return "stopping"
@@ -133,4 +143,3 @@ def pareto_frontier(summaries):
             frontier.append(run)
 
     return sorted(frontier, key=lambda run: run["mean_input_tokens"])
-

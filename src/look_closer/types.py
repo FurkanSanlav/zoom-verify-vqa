@@ -110,6 +110,7 @@ class Sample:
     answer: str
     category: str = ""
     gt_bbox: BBox | None = None
+    gt_bboxes: list[BBox] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -201,6 +202,7 @@ class RunResult:
     visited_regions: list[list[float]]
     gt_bbox: list[float] | None
     steps: list[dict[str, Any]]
+    gt_bboxes: list[list[float]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -221,5 +223,6 @@ class RunResult:
             "cost_usd": round(self.cost_usd, 6),
             "visited_regions": self.visited_regions,
             "gt_bbox": self.gt_bbox,
+            "gt_bboxes": self.gt_bboxes,
             "steps": self.steps,
         }

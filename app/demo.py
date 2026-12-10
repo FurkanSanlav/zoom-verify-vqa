@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Local Gradio demo skeleton for visualizing the live zoom path and detector boxes.
 
-Track B (Efe) owns interactive UI polish in Week 6.
+Pathfinder B owns interactive UI polish in Week 6.
 Security notes:
 - Listens strictly on 127.0.0.1 (never 0.0.0.0).
 - Validates uploaded image format via Pillow before processing.

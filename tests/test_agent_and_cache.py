@@ -32,6 +32,7 @@ def _dummy_render(sample: Sample, region: BBox):
 
 
 class TestAgentAndCache(unittest.TestCase):
+    
     def _sample(self) -> Sample:
         return Sample(
             sample_id="vstar_001",

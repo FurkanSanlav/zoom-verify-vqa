@@ -83,5 +83,3 @@ def test_grouped_split_prevents_leakage():
     assert {s.sample_id for s in dev}.isdisjoint(
         {s.sample_id for s in test}
     )
-
-   

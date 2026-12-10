@@ -94,6 +94,7 @@ def run_sample(
         cost_usd=resp.cost_usd,
         visited_regions=visited,
         gt_bbox=sample.gt_bbox.to_list() if sample.gt_bbox else None,
+        gt_bboxes=[b.to_list() for b in sample.gt_bboxes],
         steps=[],
     )
 
