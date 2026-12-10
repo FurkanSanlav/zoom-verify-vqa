@@ -39,6 +39,11 @@ def main():
         default=None,
         help="Confidence used by the stopping rule (default: from config)",
     )
+    parser.add_argument(
+        "--no-locate-first",
+        action="store_true",
+        help="Ablation: step 1 offers all actions instead of asking where the target is",
+    )
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--output", default=None)
     args = parser.parse_args()
@@ -54,6 +59,8 @@ def main():
         cfg.agent.require_zoom_before_answer = False
     if args.confidence_source is not None:
         cfg.agent.confidence_source = args.confidence_source
+    if args.no_locate_first:
+        cfg.agent.locate_first = False
 
     # The arm name says which settings produced a results file, e.g. agent_k4_nodet.
     arm_parts = [f"agent_k{cfg.agent.step_budget}"]
@@ -65,6 +72,8 @@ def main():
         arm_parts.append("nozoomreq")
     if cfg.agent.confidence_source == "logprob":
         arm_parts.append("lpconf")
+    if not cfg.agent.locate_first:
+        arm_parts.append("nolocate")
     arm_name = "_".join(arm_parts)
 
     samples = load_dataset_split(
