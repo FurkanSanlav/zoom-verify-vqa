@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import yaml
 from dotenv import load_dotenv
@@ -95,13 +94,6 @@ class ProjectConfig:
     paths: PathsConfig = field(default_factory=PathsConfig)
 
 
-def _merge_dataclass(cls: type, raw: dict[str, Any] | None):
-    if not raw:
-        return cls()
-    valid = {f: raw[f] for f in cls.__dataclass_fields__ if f in raw}
-    return cls(**valid)
-
-
 def load_config(path: str | Path) -> ProjectConfig:
     """Load a ProjectConfig safely from YAML (uses yaml.safe_load)."""
     load_dotenv(override=False)
@@ -112,10 +104,10 @@ def load_config(path: str | Path) -> ProjectConfig:
         raise TypeError(f"Expected YAML mapping in {cfg_path}")
     return ProjectConfig(
         seed=int(raw.get("seed", 42)),
-        vlm=_merge_dataclass(VLMConfig, raw.get("vlm")),
-        image=_merge_dataclass(ImageConfig, raw.get("image")),
-        detector=_merge_dataclass(DetectorConfig, raw.get("detector")),
-        agent=_merge_dataclass(AgentConfig, raw.get("agent")),
-        data=_merge_dataclass(DataConfig, raw.get("data")),
-        paths=_merge_dataclass(PathsConfig, raw.get("paths")),
+        vlm=VLMConfig(**raw.get("vlm", {})),
+        image=ImageConfig(**raw.get("image", {})),
+        detector=DetectorConfig(**raw.get("detector", {})),
+        agent=AgentConfig(**raw.get("agent", {})),
+        data=DataConfig(**raw.get("data", {})),
+        paths=PathsConfig(**raw.get("paths", {})),
     )
