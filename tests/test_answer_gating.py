@@ -138,3 +138,24 @@ def test_locate_first_zooms_into_chosen_cell():
     assert first_zoom.x1 > 0.5
     assert first_zoom.y1 > 0.5
     assert result.vlm_calls == 2
+
+
+def test_detector_places_first_zoom():
+    """With a named target the detector's box decides the first zoom, not the model's cell."""
+    vlm = ScriptedVLM([{"action": "zoom", "cell": "C3", "target": "van"}, ANSWER_A])
+    result = run_agent(make_config(4), vlm)
+    first_zoom = BBox.from_list(result.visited_regions[1])
+    # The van is at [0.1, 0.1, 0.5, 0.5], so the zoom stays top-left instead of going to C3.
+    assert first_zoom.x1 < 0.5
+    assert first_zoom.y1 < 0.5
+    assert first_zoom.intersection_over_target(BBox(0.1, 0.1, 0.5, 0.5)) > 0.9
+    assert result.steps[0]["args"]["model_cell"] == "C3"
+
+
+def test_detector_finds_nothing_keeps_model_cell():
+    """When the detector finds nothing the first zoom falls back to the model's cell."""
+    vlm = ScriptedVLM([{"action": "zoom", "cell": "C3", "target": "cat"}, ANSWER_A])
+    result = run_agent(make_config(4), vlm)
+    first_zoom = BBox.from_list(result.visited_regions[1])
+    assert first_zoom.x1 > 0.5
+    assert first_zoom.y1 > 0.5
