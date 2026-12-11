@@ -101,10 +101,10 @@ def build_locate_prompt(state, grid_size=3):
         "The image is downscaled, so the object may be too small to see clearly. "
         "Do not answer the question yet: choose the cell where the object most likely is, "
         "and you will see that cell at full resolution next. "
-        'Also name the object in 1-4 words in "target" (e.g. "red cup"); a detector will search for it.\n\n'
+        'Also name the object from the question in 1-4 words in "target"; a detector will search for it.\n\n'
         f"Question: {state.sample.question}\n"
         f"Options:\n{format_options(state.sample.options)}\n\n"
-        'Respond with ONLY JSON: {"action":"zoom","cell":"B2","target":"red cup","reason":"..."}'
+        'Respond with ONLY JSON: {"action":"zoom","cell":"<cell>","target":"<object named in the question>","reason":"..."}'
     )
 
 
