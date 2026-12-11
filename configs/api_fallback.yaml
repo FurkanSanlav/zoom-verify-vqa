@@ -17,7 +17,7 @@ vlm:
   logprobs: 0
 
 image:
-  overview_max_side: 1024 # same size single-pass sees, so a missed zoom never leaves the agent worse off
+  overview_max_side: 512
   crop_max_side: 1024
   grid_size: 3
   cell_overlap: 0.15
