@@ -100,10 +100,11 @@ def build_locate_prompt(state, grid_size=3):
         f"(rows A-{last_row} top to bottom, cols 1-{grid_size} left to right).\n"
         "The image is downscaled, so the object may be too small to see clearly. "
         "Do not answer the question yet: choose the cell where the object most likely is, "
-        "and you will see that cell at full resolution next.\n\n"
+        "and you will see that cell at full resolution next. "
+        'Also name the object in 1-4 words in "target" (e.g. "red cup"); a detector will search for it.\n\n'
         f"Question: {state.sample.question}\n"
         f"Options:\n{format_options(state.sample.options)}\n\n"
-        'Respond with ONLY JSON: {"action":"zoom","cell":"B2","reason":"..."}'
+        'Respond with ONLY JSON: {"action":"zoom","cell":"B2","target":"red cup","reason":"..."}'
     )
 
 
@@ -158,7 +159,8 @@ def parse_action(raw_text, valid_options):
             raise ValueError("zoom action requires 'cell' or 'bbox'")
         if cell is not None:
             cell = str(cell).strip().upper()
-        return Action(action="zoom", cell=cell, bbox=bbox, reason=reason)
+        target = str(data.get("target") or "").strip()
+        return Action(action="zoom", cell=cell, bbox=bbox, target=target, reason=reason)
 
     if act == "back":
         return Action(action="back", reason=reason)
@@ -289,6 +291,19 @@ def apply_zoom(state, action, zoom_box):
     else:
         target = zoom_box.to_list()
     state.memory.append(f"Step {state.step}: zoomed to {target} ({action.reason})")
+
+
+def window_around(box, size):
+    """A window at least `size` wide and tall, centred on `box` and kept inside the image."""
+    # Leave a little room around big boxes so the object is not cut at the edge.
+    width = min(1.0, max(size, (box.x2 - box.x1) * 1.3))
+    height = min(1.0, max(size, (box.y2 - box.y1) * 1.3))
+    center_x = (box.x1 + box.x2) / 2
+    center_y = (box.y1 + box.y2) / 2
+    # Shift the window back inside the image instead of cutting it at the border.
+    left = min(max(0.0, center_x - width / 2), 1.0 - width)
+    top = min(max(0.0, center_y - height / 2), 1.0 - height)
+    return BBox(left, top, left + width, top + height)
 
 
 def apply_back(state, action):
@@ -469,6 +484,24 @@ class VisualSearchAgent:
         state.memory.append(f"Step {state.step}: detect('{phrase}') -> {summary}")
         return detections
 
+    def _place_first_zoom(self, action, zoom_box, crop):
+        """Option D: move the first zoom onto the detector's best match for the named target.
+
+        Keeps the model's cell when the option is off, there is no detector, no target was
+        named, or nothing is found. Returns the zoom box and the detections to log.
+        """
+        if not self.cfg.agent.detector_locate or self.detector is None or not action.target:
+            return zoom_box, []
+        detections = self.detector.detect(
+            crop, action.target, score_threshold=self.cfg.agent.detector_locate_min_score
+        )
+        if not detections:
+            return zoom_box, []
+        image_cfg = self.cfg.image
+        # Same size as one grid cell with its overlap, so only the position changes.
+        size = (1.0 / image_cfg.grid_size) * (1.0 + 2.0 * image_cfg.cell_overlap)
+        return window_around(detections[0].bbox, size), [detections[0]]
+
     def _make_answer(self, state, action, response):
         """Turn an answer action into a FinalAnswer, choosing which confidence to use."""
         option_letters = set(state.sample.options)
@@ -569,8 +602,16 @@ class VisualSearchAgent:
                 continue
 
             detections = []
+            model_cell = action.cell
             if action.action == "zoom":
                 has_zoomed = True
+                if locate:
+                    zoom_box, detections = self._place_first_zoom(action, zoom_box, crop)
+                    if detections:
+                        # Log the detector's window, not the model's cell (kept in the trace as model_cell).
+                        action = Action(
+                            action="zoom", bbox=zoom_box, target=action.target, reason=action.reason
+                        )
                 apply_zoom(state, action, zoom_box)
             elif action.action == "back":
                 apply_back(state, action)
@@ -580,7 +621,13 @@ class VisualSearchAgent:
             bbox = None
             if action.bbox is not None:
                 bbox = action.bbox.to_list()
-            args = {"cell": action.cell, "bbox": bbox, "phrase": action.phrase}
+            args = {
+                "cell": action.cell,
+                "bbox": bbox,
+                "phrase": action.phrase,
+                "target": action.target,
+                "model_cell": model_cell,
+            }
             found = []
             for detection in detections:
                 found.append(detection.to_dict())
