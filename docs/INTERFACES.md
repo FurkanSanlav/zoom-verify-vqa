@@ -30,6 +30,16 @@ Every detector implements `BaseDetector.detect(image, phrase, score_threshold) -
 - Checks confidence ≥ `confidence_threshold` (if enabled)
 - Checks detector confirmation across **accumulated evidence crops** in `state.evidence_crops` (not only the latest crop), running `detector.detect(...)` automatically if `answer()` was proposed before `detect()`.
 
+### Step Budget K vs. Cost (`Furkan <-> Efe`)
+- **K (`agent.step_budget`) is the decision budget:** the number of steps the agent may take. Each step ends
+  in one action (`zoom` / `back` / `detect` / `answer`). The step-1 locate question (`locate_first`) counts
+  as a step, and so does a step lost to an invalid reply (`parse_error`). This is what the K sweep varies (K = 1, 2, 4, 8).
+- **Cost is what a run actually spends**, logged per question in the results JSONL: `vlm_calls`,
+  `input_tokens`, `output_tokens` (and `cost_usd` for hosted APIs). It includes retries of invalid replies and
+  the forced answer when the budget runs out, so it can exceed K: at most `K × (1 + parse_retries) + 1` calls
+  (9 for K = 4 with the default `parse_retries: 1`).
+- **Accuracy-vs-cost plots use tokens** (`mean_input_tokens`), not K, so every extra call is counted.
+
 ## 2. Running Batch Sweeps on Kaggle (`T4 x2`, $0)
 
 `scripts/kaggle_run.sh` does everything in one call: installs vLLM + the project, prepares the full
