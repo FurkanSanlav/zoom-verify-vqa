@@ -77,8 +77,8 @@ def main():
         arm_parts.append("noconf")
     if not cfg.agent.require_zoom_before_answer:
         arm_parts.append("nozoomreq")
-    if cfg.agent.confidence_source == "logprob":
-        arm_parts.append("lpconf")
+    if cfg.agent.confidence_source == "verbal":
+        arm_parts.append("verbalconf")
     if not cfg.agent.locate_first:
         arm_parts.append("nolocate")
     if not cfg.agent.detector_locate:
