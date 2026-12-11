@@ -7,7 +7,7 @@
 #   STAGES="baseline agent ablations" SPLIT=test bash scripts/kaggle_run.sh
 #
 # Environment overrides:
-#   STAGES       smoke | baseline | agent | ablations | dev | all (default: smoke; all = baseline agent ablations)
+#   STAGES       smoke | baseline | agent | ablations | dev | dev_lpconf | all (default: smoke; all = baseline agent ablations)
 #   SPLIT        dev | test                                      (default: dev)
 #   LIMIT        max samples per run, empty = all                (default: empty; smoke uses 10)
 #   KS           step budgets for the agent stage                (default: "1 2 4 8")
@@ -238,6 +238,12 @@ for stage in $STAGES; do
       run dev_agent_k4_nodetloc python scripts/run_agent.py --config "$CONFIG" --split dev \
         --step-budget 4 --no-detector-locate $(limit_args "$LIMIT")
       score "outputs/agent_k4_nodetloc_dev.jsonl"
+      ;;
+    dev_lpconf)
+      # Dev check: stop on log-prob confidence instead of the stated one. Always uses the dev split.
+      run dev_agent_k4_lpconf python scripts/run_agent.py --config "$CONFIG" --split dev \
+        --step-budget 4 --confidence-source logprob $(limit_args "$LIMIT")
+      score "outputs/agent_k4_lpconf_dev.jsonl"
       ;;
     *) echo "Unknown stage: $stage" >&2; exit 2 ;;
   esac
