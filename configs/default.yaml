@@ -42,6 +42,8 @@ agent:
   require_zoom_before_answer: true # answer only after >=1 zoom, unless on the last step
   confidence_source: "verbal" # "verbal" (model's stated number) | "logprob" (option-token probability)
   locate_first: true # step 1 only asks which cell holds the target, then zooms there
+  detector_locate: true # step 1: zoom onto the detector's best box for the named target (falls back to the cell)
+  detector_locate_min_score: 0.05 # OWLv2 scores are low on small objects; 0.05 kept every hit in the V* check
 
 data:
   datasets:

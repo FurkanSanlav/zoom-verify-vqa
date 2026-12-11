@@ -67,6 +67,8 @@ class AgentConfig:
     require_zoom_before_answer: bool = True
     confidence_source: str = "verbal"
     locate_first: bool = True
+    detector_locate: bool = True
+    detector_locate_min_score: float = 0.05
 
 
 @dataclass
