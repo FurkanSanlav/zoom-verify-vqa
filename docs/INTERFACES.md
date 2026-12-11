@@ -32,24 +32,45 @@ Every detector implements `BaseDetector.detect(image, phrase, score_threshold) -
 
 ## 2. Running Batch Sweeps on Kaggle (`T4 x2`, $0)
 
-1. Enable **Accelerator: GPU T4 x2** and **Internet: On** on a phone-verified Kaggle account (~30 hrs/week each → ~60 hrs/week total).
-2. Clone this repo and install dependencies directly from `pyproject.toml` (Kaggle already provides CUDA `torch`, so `pip` won't reinstall it if it satisfies `>=2.2.0`):
-   ```bash
-   pip install -e ".[vision]"
-   pip install vllm
-   ```
-3. Launch `vLLM` locally inside the Kaggle session in **`float16`** (T4 does not support native `bfloat16`):
-   ```bash
-   python -m vllm.entrypoints.openai.api_server \
-     --model Qwen/Qwen2.5-VL-7B-Instruct \
-     --dtype float16 \
-     --tensor-parallel-size 2 \
-     --host 127.0.0.1 \
-     --port 8000 \
-     --max-model-len 8192
-   ```
-4. Run `scripts/run_baseline.py` or `scripts/run_agent.py` against `configs/default.yaml`.
-5. Save `cache/` and `outputs/*.jsonl` as a Kaggle Dataset version (or commit output) before the 12-hour session limit so progress is never lost.
+`scripts/kaggle_run.sh` does everything in one call: installs vLLM + the project, prepares the full
+manifest if missing, starts vLLM (`fp16`, tensor-parallel over both T4s, up to 5 images per prompt),
+runs the requested stages, scores each output, and packs `cache/`, `outputs/` and `logs/` into
+`/kaggle/working/look_closer_artifacts.tar.gz` after **every** run, so a 12-hour timeout loses at most one run.
+
+**One-time setup:** notebook settings → *Accelerator: GPU T4 x2*, *Internet: On*; Add-ons → Secrets →
+add `GITHUB_TOKEN` (a fine-grained token with read access to this repo only).
+
+**Notebook cell** (the repo is cloned outside `/kaggle/working` so the token and data are not saved in the output):
+
+```python
+from kaggle_secrets import UserSecretsClient
+import os, subprocess
+tok = UserSecretsClient().get_secret("GITHUB_TOKEN")
+subprocess.run(["git", "clone", "-q", "-b", "main",
+                f"https://x-access-token:{tok}@github.com/FurkanSanlav/zoom-verify-vqa.git", "/tmp/zvv"], check=True)
+subprocess.run(["git", "-C", "/tmp/zvv", "remote", "set-url", "origin",
+                "https://github.com/FurkanSanlav/zoom-verify-vqa.git"], check=True)
+```
+
+```bash
+!STAGES=smoke SPLIT=dev bash /tmp/zvv/scripts/kaggle_run.sh
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `STAGES` | `smoke` | any of `smoke baseline agent ablations`, or `all` |
+| `SPLIT` | `dev` | `dev` for tuning, `test` only for final numbers |
+| `LIMIT` | all (smoke: 10) | max samples per run |
+| `KS` | `1 2 4 8` | step budgets for the `agent` stage |
+| `GPU_UTIL` | `0.80` | vLLM memory share; the rest is left for OWLv2 |
+| `VLLM_SPEC` | auto | `vllm` if the driver supports CUDA 13, else `vllm==0.32.0` |
+| `VLLM_EXTRA` | empty | extra `vllm serve` args, e.g. `--attention-backend ...` |
+| `RESTORE_FROM` | auto | earlier `look_closer_artifacts.tar.gz`; found automatically under `/kaggle/input` |
+| `SKIP_INSTALL` | `0` | `1` when re-running in the same session |
+
+**Resuming:** *Save Version* the notebook, then add its output as an input to the next session. The script
+restores the VLM response cache from it, so finished runs replay from cache at no GPU cost.
+vLLM's own log is in `logs/vllm.log` inside the tarball.
 
 ## 3. Switching to Hosted API Fallback
 

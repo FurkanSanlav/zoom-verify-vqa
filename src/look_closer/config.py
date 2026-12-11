@@ -1,13 +1,11 @@
 """YAML configuration loading with safe parsing and env-based secret resolution."""
 
-from __future__ import annotations
-
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import yaml
+from dotenv import load_dotenv
 
 
 @dataclass
@@ -22,15 +20,18 @@ class VLMConfig:
     cost_per_1m_input_tokens: float = 0.0
     cost_per_1m_output_tokens: float = 0.0
     spend_cap_usd: float = 10.0
+    logprobs: int = 0
 
-    def resolve_api_key(self) -> str:
+    def resolve_api_key(self):
         """Read API key from environment (never hardcoded in YAML or source)."""
-        val = os.getenv(self.api_key_env, "")
-        if val:
-            return val
-        if self.base_url.startswith("http://127.0.0.1") or self.base_url.startswith(
+        key = os.getenv(self.api_key_env, "")
+        if key:
+            return key
+        # A local vLLM server accepts any key, so none needs to be set.
+        is_local = self.base_url.startswith("http://127.0.0.1") or self.base_url.startswith(
             "http://localhost"
-        ):
+        )
+        if is_local:
             return "EMPTY"
         raise RuntimeError(
             f"Missing required environment variable '{self.api_key_env}' for VLM endpoint "
@@ -62,10 +63,14 @@ class AgentConfig:
     use_detector_verifier: bool = True
     use_confidence_stop: bool = True
     max_pinned_crops: int = 3
+    parse_retries: int = 1
+    require_zoom_before_answer: bool = True
+    confidence_source: str = "verbal"
 
 
 @dataclass
 class DataConfig:
+    # Each config gets its own list (a plain list default would be shared).
     datasets: list[str] = field(
         default_factory=lambda: ["vstar_bench", "hr_bench_4k", "hr_bench_8k"]
     )
@@ -90,28 +95,20 @@ class ProjectConfig:
     paths: PathsConfig = field(default_factory=PathsConfig)
 
 
-def _merge_dataclass(cls: type, raw: dict[str, Any] | None):
-    if not raw:
-        return cls()
-    valid = {f: raw[f] for f in cls.__dataclass_fields__ if f in raw}
-    return cls(**valid)
-
-
-def load_config(path: str | Path) -> ProjectConfig:
+def load_config(path):
     """Load a ProjectConfig safely from YAML (uses yaml.safe_load)."""
-    
+    load_dotenv(override=False)
     cfg_path = Path(path).resolve()
-    with cfg_path.open("r", encoding="utf-8") as fh:
-        raw = yaml.safe_load(fh) or {}
+    with cfg_path.open("r", encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
     if not isinstance(raw, dict):
-        raise ValueError(f"Expected YAML mapping in {cfg_path}")
-    
+        raise TypeError(f"Expected YAML mapping in {cfg_path}")
     return ProjectConfig(
         seed=int(raw.get("seed", 42)),
-        vlm=_merge_dataclass(VLMConfig, raw.get("vlm")),
-        image=_merge_dataclass(ImageConfig, raw.get("image")),
-        detector=_merge_dataclass(DetectorConfig, raw.get("detector")),
-        agent=_merge_dataclass(AgentConfig, raw.get("agent")),
-        data=_merge_dataclass(DataConfig, raw.get("data")),
-        paths=_merge_dataclass(PathsConfig, raw.get("paths")),
+        vlm=VLMConfig(**raw.get("vlm", {})),
+        image=ImageConfig(**raw.get("image", {})),
+        detector=DetectorConfig(**raw.get("detector", {})),
+        agent=AgentConfig(**raw.get("agent", {})),
+        data=DataConfig(**raw.get("data", {})),
+        paths=PathsConfig(**raw.get("paths", {})),
     )
