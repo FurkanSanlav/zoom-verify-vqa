@@ -35,6 +35,21 @@ class BBox:
         height = max(0.0, self.y2 - self.y1)
         return width * height
 
+    def iou(self, other):
+        """Intersection over union: 1.0 for identical boxes, 0.0 when they do not touch."""
+        overlap = BBox(
+            max(self.x1, other.x1),
+            max(self.y1, other.y1),
+            min(self.x2, other.x2),
+            min(self.y2, other.y2),
+        )
+        overlap_area = overlap.area()
+        # Area covered by either box; the overlap would be counted twice otherwise.
+        union_area = self.area() + other.area() - overlap_area
+        if union_area <= 0.0:
+            return 0.0
+        return overlap_area / union_area
+
     def intersection_over_target(self, target):
         """Fraction of `target` area covered by this box (useful for search-hit checks)."""
         target_area = target.area()
