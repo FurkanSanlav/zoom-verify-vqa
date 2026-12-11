@@ -143,6 +143,7 @@ class Action:
     confidence: float | None = None
     reason: str = ""
     target_entities: list[str] = field(default_factory=list)
+    target: str = ""  # zoom only: the object the model is looking for (used by the detector on step 1)
 
 
 @dataclass(frozen=True)
