@@ -74,20 +74,19 @@ def build_step_prompt(state, grid_size=3, answer_block=None):
         "Zoom cells and zoom bboxes refer to Image 2 (the current view), not Image 1.\n"
         "Large views are downscaled, so small objects, text and colours are unreliable until "
         "you zoom in. Zoom in on the region that contains the target before answering.\n\n"
+        f"Question: {state.sample.question}\n"
+        f"Options:\n{format_options(state.sample.options)}\n\n"
         f"Current view in whole-image coordinates [x1,y1,x2,y2]: {state.current_region.to_list()}\n"
         f"Steps remaining (including this step): {state.steps_remaining} / {state.step_budget}\n"
         f"Detector-confirmed entities so far: {confirmed}\n"
         f"Recent memory:\n{memory_block}\n\n"
-        "Choose one action, as one JSON object:\n"
+        "Respond with ONLY one JSON object choosing one action:\n"
         '- {"action":"zoom","cell":"B2","reason":"..."}\n'
         '- {"action":"zoom","bbox":[x1,y1,x2,y2],"reason":"..."}  (normalized within Image 2)\n'
         '- {"action":"back","reason":"..."}\n'
         '- {"action":"detect","phrase":"target object","reason":"..."}\n'
         f"{answer_line}"
-        "Be budget-aware: if steps_remaining == 1, you must output an answer.\n\n"
-        f"Question: {state.sample.question}\n"
-        f"Options:\n{format_options(state.sample.options)}\n\n"
-        "Read every option before choosing. Respond with ONLY one JSON object."
+        "Be budget-aware: if steps_remaining == 1, you must output an answer."
     )
 
 
