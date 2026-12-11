@@ -44,6 +44,11 @@ def main():
         action="store_true",
         help="Ablation: step 1 offers all actions instead of asking where the target is",
     )
+    parser.add_argument(
+        "--no-detector-locate",
+        action="store_true",
+        help="Ablation: place the first zoom by the model's cell only",
+    )
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--output", default=None)
     args = parser.parse_args()
@@ -61,6 +66,8 @@ def main():
         cfg.agent.confidence_source = args.confidence_source
     if args.no_locate_first:
         cfg.agent.locate_first = False
+    if args.no_detector_locate:
+        cfg.agent.detector_locate = False
 
     # The arm name says which settings produced a results file, e.g. agent_k4_nodet.
     arm_parts = [f"agent_k{cfg.agent.step_budget}"]
@@ -74,6 +81,8 @@ def main():
         arm_parts.append("lpconf")
     if not cfg.agent.locate_first:
         arm_parts.append("nolocate")
+    if not cfg.agent.detector_locate:
+        arm_parts.append("nodetloc")
     arm_name = "_".join(arm_parts)
 
     samples = load_dataset_split(
