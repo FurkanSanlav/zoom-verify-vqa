@@ -11,6 +11,7 @@
 #   SPLIT        dev | test                                      (default: dev)
 #   LIMIT        max samples per run, empty = all                (default: empty; smoke uses 10)
 #   KS           step budgets for the agent stage                (default: "1 2 4 8")
+#   ABLATIONS    which K=4 ablations to run (default: all six), e.g. "nodet noconf"
 #   CONFIG       config file                                     (default: configs/default.yaml)
 #   MODEL        must match vlm.model in CONFIG                  (default: Qwen/Qwen2.5-VL-7B-Instruct)
 #   GPU_UTIL     vLLM memory fraction; rest is left for OWLv2    (default: 0.80)
@@ -31,6 +32,7 @@ STAGES="${STAGES:-smoke}"
 SPLIT="${SPLIT:-dev}"
 LIMIT="${LIMIT:-}"
 KS="${KS:-1 2 4 8}"
+ABLATIONS="${ABLATIONS:-nodet noconf nozoomreq verbalconf nolocate nodetloc}"
 CONFIG="${CONFIG:-configs/default.yaml}"
 MODEL="${MODEL:-Qwen/Qwen2.5-VL-7B-Instruct}"
 GPU_UTIL="${GPU_UTIL:-0.80}"
@@ -203,28 +205,21 @@ for stage in $STAGES; do
       done
       ;;
     ablations)
-      # shellcheck disable=SC2046
-      run ablation_nodet python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
-        --step-budget 4 --no-detector $(limit_args "$LIMIT")
-      score "outputs/agent_k4_nodet_$SPLIT.jsonl"
-      # shellcheck disable=SC2046
-      run ablation_noconf python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
-        --step-budget 4 --no-confidence-stop $(limit_args "$LIMIT")
-      score "outputs/agent_k4_noconf_$SPLIT.jsonl"
-      # shellcheck disable=SC2046
-      run ablation_nozoomreq python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
-        --step-budget 4 --no-zoom-requirement $(limit_args "$LIMIT")
-      score "outputs/agent_k4_nozoomreq_$SPLIT.jsonl"
-      # shellcheck disable=SC2046
-      run ablation_verbalconf python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
-        --step-budget 4 --confidence-source verbal $(limit_args "$LIMIT")
-      score "outputs/agent_k4_verbalconf_$SPLIT.jsonl"
-      run ablation_nolocate python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
-        --step-budget 4 --no-locate-first $(limit_args "$LIMIT")
-      score "outputs/agent_k4_nolocate_$SPLIT.jsonl"
-      run ablation_nodetloc python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
-        --step-budget 4 --no-detector-locate $(limit_args "$LIMIT")
-      score "outputs/agent_k4_nodetloc_$SPLIT.jsonl"
+      for name in $ABLATIONS; do
+        case "$name" in
+          nodet) flag="--no-detector" ;;
+          noconf) flag="--no-confidence-stop" ;;
+          nozoomreq) flag="--no-zoom-requirement" ;;
+          verbalconf) flag="--confidence-source verbal" ;;
+          nolocate) flag="--no-locate-first" ;;
+          nodetloc) flag="--no-detector-locate" ;;
+          *) echo "Unknown ablation: $name" >&2; exit 2 ;;
+        esac
+        # $flag is left unquoted on purpose: "--confidence-source verbal" is two arguments.
+        run "ablation_$name" python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
+          --step-budget 4 $flag $(limit_args "$LIMIT")
+        score "outputs/agent_k4_${name}_$SPLIT.jsonl"
+      done
       ;;
     dev)
       # Dev check on the 414 dev questions: what the detector-placed first zoom (option D) adds.
