@@ -14,7 +14,7 @@ from look_closer.cache import DiskResponseCache
 from look_closer.config import load_config
 from look_closer.data import load_dataset_split
 from look_closer.detector import build_detector
-from look_closer.vlm_client import OpenAICompatibleVLMClient
+from look_closer.vlm_client import OpenAICompatibleVLMClient, SpendCapExceededError
 
 
 def main():
@@ -39,6 +39,16 @@ def main():
         default=None,
         help="Confidence used by the stopping rule (default: from config)",
     )
+    parser.add_argument(
+        "--no-locate-first",
+        action="store_true",
+        help="Ablation: step 1 offers all actions instead of asking where the target is",
+    )
+    parser.add_argument(
+        "--no-detector-locate",
+        action="store_true",
+        help="Ablation: place the first zoom by the model's cell only",
+    )
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--output", default=None)
     args = parser.parse_args()
@@ -54,6 +64,10 @@ def main():
         cfg.agent.require_zoom_before_answer = False
     if args.confidence_source is not None:
         cfg.agent.confidence_source = args.confidence_source
+    if args.no_locate_first:
+        cfg.agent.locate_first = False
+    if args.no_detector_locate:
+        cfg.agent.detector_locate = False
 
     # The arm name says which settings produced a results file, e.g. agent_k4_nodet.
     arm_parts = [f"agent_k{cfg.agent.step_budget}"]
@@ -63,8 +77,12 @@ def main():
         arm_parts.append("noconf")
     if not cfg.agent.require_zoom_before_answer:
         arm_parts.append("nozoomreq")
-    if cfg.agent.confidence_source == "logprob":
-        arm_parts.append("lpconf")
+    if cfg.agent.confidence_source == "verbal":
+        arm_parts.append("verbalconf")
+    if not cfg.agent.locate_first:
+        arm_parts.append("nolocate")
+    if not cfg.agent.detector_locate:
+        arm_parts.append("nodetloc")
     arm_name = "_".join(arm_parts)
 
     samples = load_dataset_split(
@@ -86,14 +104,27 @@ def main():
         out_path = Path(cfg.paths.output_dir) / f"{arm_name}_{args.split}.jsonl"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
+    failed = []
     with out_path.open("w", encoding="utf-8") as f:
         for sample in samples:
-            result = agent.run(sample, arm=arm_name)
+            try:
+                result = agent.run(sample, arm=arm_name)
+            except SpendCapExceededError:
+                # Out of budget: every later question would fail too, so stop the run.
+                raise
+            except Exception as error:  # noqa: BLE001 (safety net: one bad question must not stop a 3-hour run)
+                # Skip this question but keep the run going; the count is printed at the end.
+                failed.append(sample.sample_id)
+                print(f"FAILED {sample.sample_id}: {error}")
+                continue
             f.write(json.dumps(result.to_dict(), ensure_ascii=False) + "\n")
             # Write each line to disk right away, so a stopped run keeps its results.
             f.flush()
 
-    print(f"Saved {len(samples)} results for {arm_name} to {out_path}")
+    saved = len(samples) - len(failed)
+    print(f"Saved {saved} results for {arm_name} to {out_path}")
+    if failed:
+        print(f"Failed questions: {len(failed)} ({', '.join(failed)})")
 
 
 if __name__ == "__main__":

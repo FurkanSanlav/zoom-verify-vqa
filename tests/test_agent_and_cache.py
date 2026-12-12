@@ -89,7 +89,8 @@ def test_multi_object_accumulated_evidence_stops_cleanly():
     assert result.vlm_calls == 5
     # Auto-verification should have checked 'laptop' automatically on answer()
     assert "laptop" in detector.calls
-    assert "Steps remaining" in fake_vlm.prompts[0]
+    # prompts[0] is the locate question; the normal step prompt with the budget comes next.
+    assert "Steps remaining" in fake_vlm.prompts[1]
 
 
 def test_verifier_holds_back_unverified_answer_until_budget_exhausted():
@@ -98,6 +99,7 @@ def test_verifier_holds_back_unverified_answer_until_budget_exhausted():
     cfg.agent.step_budget = 2
     cfg.agent.confidence_threshold = 0.8
     cfg.agent.require_zoom_before_answer = False
+    cfg.agent.locate_first = False  # this test checks the free choice on step 1
 
     fake_vlm = FakeVLM(
         [

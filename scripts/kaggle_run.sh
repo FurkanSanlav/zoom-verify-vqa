@@ -7,7 +7,7 @@
 #   STAGES="baseline agent ablations" SPLIT=test bash scripts/kaggle_run.sh
 #
 # Environment overrides:
-#   STAGES       smoke | baseline | agent | ablations | all       (default: smoke)
+#   STAGES       smoke | baseline | agent | ablations | dev | all (default: smoke; all = baseline agent ablations)
 #   SPLIT        dev | test                                      (default: dev)
 #   LIMIT        max samples per run, empty = all                (default: empty; smoke uses 10)
 #   KS           step budgets for the agent stage                (default: "1 2 4 8")
@@ -69,6 +69,8 @@ if [[ "${SKIP_INSTALL:-0}" != "1" ]]; then
   pip install -q -e ".[vision]"
   pip install -q "$VLLM_SPEC"
 fi
+# OWLv2 boxes are only right on transformers versions that undo its square padding.
+log "transformers $(python -c 'import transformers; print(transformers.__version__)')"
 
 # ---------------------------------------------------------------- restore artifacts
 # Reuse the cache and outputs of an earlier run (added as notebook input), so finished
@@ -214,9 +216,28 @@ for stage in $STAGES; do
         --step-budget 4 --no-zoom-requirement $(limit_args "$LIMIT")
       score "outputs/agent_k4_nozoomreq_$SPLIT.jsonl"
       # shellcheck disable=SC2046
-      run ablation_lpconf python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
-        --step-budget 4 --confidence-source logprob $(limit_args "$LIMIT")
-      score "outputs/agent_k4_lpconf_$SPLIT.jsonl"
+      run ablation_verbalconf python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
+        --step-budget 4 --confidence-source verbal $(limit_args "$LIMIT")
+      score "outputs/agent_k4_verbalconf_$SPLIT.jsonl"
+      run ablation_nolocate python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
+        --step-budget 4 --no-locate-first $(limit_args "$LIMIT")
+      score "outputs/agent_k4_nolocate_$SPLIT.jsonl"
+      run ablation_nodetloc python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
+        --step-budget 4 --no-detector-locate $(limit_args "$LIMIT")
+      score "outputs/agent_k4_nodetloc_$SPLIT.jsonl"
+      ;;
+    dev)
+      # Dev check on the 414 dev questions: what the detector-placed first zoom (option D) adds.
+      # Always uses the dev split.
+      run dev_single_pass python scripts/run_baseline.py --config "$CONFIG" --mode single_pass \
+        --split dev $(limit_args "$LIMIT")
+      score "outputs/single_pass_dev.jsonl"
+      run dev_agent_k4 python scripts/run_agent.py --config "$CONFIG" --split dev \
+        --step-budget 4 $(limit_args "$LIMIT")
+      score "outputs/agent_k4_dev.jsonl"
+      run dev_agent_k4_nodetloc python scripts/run_agent.py --config "$CONFIG" --split dev \
+        --step-budget 4 --no-detector-locate $(limit_args "$LIMIT")
+      score "outputs/agent_k4_nodetloc_dev.jsonl"
       ;;
     *) echo "Unknown stage: $stage" >&2; exit 2 ;;
   esac

@@ -19,6 +19,9 @@ from look_closer.types import (
 )
 from look_closer.verifier import EvidenceVerifier
 
+# Smallest zoom box, as a fraction of the current view's width and height.
+MIN_ZOOM_SIZE = 0.05
+
 
 def format_options(options):
     lines = []
@@ -87,6 +90,24 @@ def build_step_prompt(state, grid_size=3, answer_block=None):
     )
 
 
+def build_locate_prompt(state, grid_size=3):
+    """First-step prompt: only ask which grid cell holds the target, so the agent always zooms once."""
+    last_row = chr(ord("A") + grid_size - 1)
+    return (
+        "You are searching a high-resolution image for the object a multiple-choice question is about.\n"
+        "Image 1: downscaled overview of the whole image.\n"
+        f"Image 2: the whole image with a {grid_size}x{grid_size} grid "
+        f"(rows A-{last_row} top to bottom, cols 1-{grid_size} left to right).\n"
+        "The image is downscaled, so the object may be too small to see clearly. "
+        "Do not answer the question yet: choose the cell where the object most likely is, "
+        "and you will see that cell at full resolution next. "
+        'Also name the object from the question in 1-4 words in "target"; a detector will search for it.\n\n'
+        f"Question: {state.sample.question}\n"
+        f"Options:\n{format_options(state.sample.options)}\n\n"
+        'Respond with ONLY JSON: {"action":"zoom","cell":"<cell>","target":"<object named in the question>","reason":"..."}'
+    )
+
+
 def build_forced_answer_prompt(state):
     if state.memory:
         memory_lines = []
@@ -138,7 +159,8 @@ def parse_action(raw_text, valid_options):
             raise ValueError("zoom action requires 'cell' or 'bbox'")
         if cell is not None:
             cell = str(cell).strip().upper()
-        return Action(action="zoom", cell=cell, bbox=bbox, reason=reason)
+        target = str(data.get("target") or "").strip()
+        return Action(action="zoom", cell=cell, bbox=bbox, target=target, reason=reason)
 
     if act == "back":
         return Action(action="back", reason=reason)
@@ -206,15 +228,28 @@ def parse_step_reply(text, option_letters, answer_block, image_cfg):
 
     Raises ValueError when the reply is not usable this step, so the caller can retry.
     """
-    action = parse_action(text, option_letters)
+    # Check the block before the option letter: a blocked answer often has no letter,
+    # and "Invalid option" would tell the model to add one instead of to zoom.
+    if answer_block:
+        data = _first_action_object(text.strip())
+        if str(data["action"]).strip().lower() == "answer":
+            raise ValueError(f"answer not allowed this step: {answer_block}")
 
-    if action.action == "answer" and answer_block:
-        raise ValueError(f"answer not allowed this step: {answer_block}")
+    action = parse_action(text, option_letters)
 
     if action.action != "zoom":
         return action, None
 
     if action.cell is None:
+        # The model sometimes writes pixel coordinates; clamped to [0, 1] they collapse into a
+        # sliver or a point, which the VLM server rejects, so ask again instead.
+        width = action.bbox.x2 - action.bbox.x1
+        height = action.bbox.y2 - action.bbox.y1
+        if width < MIN_ZOOM_SIZE or height < MIN_ZOOM_SIZE:
+            raise ValueError(
+                f"zoom bbox {action.bbox.to_list()} is too small; give [x1,y1,x2,y2] as fractions "
+                f"of Image 2 between 0 and 1, at least {MIN_ZOOM_SIZE} wide and tall"
+            )
         return action, action.bbox
 
     # Converting here means a cell outside the grid (e.g. "D4") is retried like bad JSON.
@@ -256,6 +291,19 @@ def apply_zoom(state, action, zoom_box):
     else:
         target = zoom_box.to_list()
     state.memory.append(f"Step {state.step}: zoomed to {target} ({action.reason})")
+
+
+def window_around(box, size):
+    """A window at least `size` wide and tall, centred on `box` and kept inside the image."""
+    # Leave a little room around big boxes so the object is not cut at the edge.
+    width = min(1.0, max(size, (box.x2 - box.x1) * 1.3))
+    height = min(1.0, max(size, (box.y2 - box.y1) * 1.3))
+    center_x = (box.x1 + box.x2) / 2
+    center_y = (box.y1 + box.y2) / 2
+    # Shift the window back inside the image instead of cutting it at the border.
+    left = min(max(0.0, center_x - width / 2), 1.0 - width)
+    top = min(max(0.0, center_y - height / 2), 1.0 - height)
+    return BBox(left, top, left + width, top + height)
 
 
 def apply_back(state, action):
@@ -375,11 +423,17 @@ class VisualSearchAgent:
             return "you have not zoomed yet; zoom in on the target region first"
         return None
 
-    def _ask_for_action(self, state, images, answer_block, usage):
-        """Ask the VLM for one action; on an invalid reply, retry with the error appended."""
+    def _ask_for_action(self, state, images, answer_block, usage, locate=False):
+        """Ask the VLM for one action; on an invalid reply, retry with the error appended.
+
+        With `locate`, ask only where the target is; the reply must be a zoom.
+        """
         # Option keys are already upper-case letters, e.g. {"A", "B", "C", "D"}.
         option_letters = set(state.sample.options)
-        first_prompt = build_step_prompt(state, self.cfg.image.grid_size, answer_block)
+        if locate:
+            first_prompt = build_locate_prompt(state, self.cfg.image.grid_size)
+        else:
+            first_prompt = build_step_prompt(state, self.cfg.image.grid_size, answer_block)
         prompt = first_prompt
         tries = 1 + self.cfg.agent.parse_retries
 
@@ -390,8 +444,10 @@ class VisualSearchAgent:
                 action, zoom_box = parse_step_reply(
                     response.text, option_letters, answer_block, self.cfg.image
                 )
+                if locate and action.action != "zoom":
+                    raise ValueError("this step only chooses where to look; reply with a zoom action")
                 return response, action, zoom_box
-            except ValueError as error:
+            except (ValueError, TypeError) as error:
                 last_error = error
                 # Tell the model what was wrong and ask again.
                 prompt = (
@@ -427,6 +483,24 @@ class VisualSearchAgent:
             summary = "no detections"
         state.memory.append(f"Step {state.step}: detect('{phrase}') -> {summary}")
         return detections
+
+    def _place_first_zoom(self, action, zoom_box, crop):
+        """Option D: move the first zoom onto the detector's best match for the named target.
+
+        Keeps the model's cell when the option is off, there is no detector, no target was
+        named, or nothing is found. Returns the zoom box and the detections to log.
+        """
+        if not self.cfg.agent.detector_locate or self.detector is None or not action.target:
+            return zoom_box, []
+        detections = self.detector.detect(
+            crop, action.target, score_threshold=self.cfg.agent.detector_locate_min_score
+        )
+        if not detections:
+            return zoom_box, []
+        image_cfg = self.cfg.image
+        # Same size as one grid cell with its overlap, so only the position changes.
+        size = (1.0 / image_cfg.grid_size) * (1.0 + 2.0 * image_cfg.cell_overlap)
+        return window_around(detections[0].bbox, size), [detections[0]]
 
     def _make_answer(self, state, action, response):
         """Turn an answer action into a FinalAnswer, choosing which confidence to use."""
@@ -480,7 +554,7 @@ class VisualSearchAgent:
         option_letters = set(state.sample.options)
         try:
             action = parse_action(response.text, option_letters)
-        except ValueError:
+        except (ValueError, TypeError):
             # Unreadable reply: pick the first option (usually "A") with zero confidence.
             first_option = min(option_letters)
             return FinalAnswer(option=first_option, confidence=0.0)
@@ -501,7 +575,7 @@ class VisualSearchAgent:
         has_zoomed = False
         last_answer_rejected = False
 
-        while state.steps_remaining > 0:
+        while state.step < state.step_budget:
             state.step += 1
             images, crop = self._render_views(sample, state.current_region)
             # Save the view as evidence unless we are still looking at the same region.
@@ -509,7 +583,11 @@ class VisualSearchAgent:
                 self._record_evidence(state, crop, note=f"step {state.step} view")
 
             answer_block = self._answer_block(state, has_zoomed, last_answer_rejected)
-            response, action, zoom_box = self._ask_for_action(state, images, answer_block, usage)
+            # Step 1 only asks where the target is (Zoom-Refine style); with K=1 it must answer instead.
+            locate = self.cfg.agent.locate_first and state.step == 1 and state.step_budget > 1
+            response, action, zoom_box = self._ask_for_action(
+                state, images, answer_block, usage, locate
+            )
             if action is None:
                 continue
 
@@ -524,8 +602,16 @@ class VisualSearchAgent:
                 continue
 
             detections = []
+            model_cell = action.cell
             if action.action == "zoom":
                 has_zoomed = True
+                if locate:
+                    zoom_box, detections = self._place_first_zoom(action, zoom_box, crop)
+                    if detections:
+                        # Log the detector's window, not the model's cell (kept in the trace as model_cell).
+                        action = Action(
+                            action="zoom", bbox=zoom_box, target=action.target, reason=action.reason
+                        )
                 apply_zoom(state, action, zoom_box)
             elif action.action == "back":
                 apply_back(state, action)
@@ -535,7 +621,13 @@ class VisualSearchAgent:
             bbox = None
             if action.bbox is not None:
                 bbox = action.bbox.to_list()
-            args = {"cell": action.cell, "bbox": bbox, "phrase": action.phrase}
+            args = {
+                "cell": action.cell,
+                "bbox": bbox,
+                "phrase": action.phrase,
+                "target": action.target,
+                "model_cell": model_cell,
+            }
             found = []
             for detection in detections:
                 found.append(detection.to_dict())

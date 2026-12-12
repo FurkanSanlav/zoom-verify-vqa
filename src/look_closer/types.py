@@ -35,6 +35,21 @@ class BBox:
         height = max(0.0, self.y2 - self.y1)
         return width * height
 
+    def iou(self, other):
+        """Intersection over union: 1.0 for identical boxes, 0.0 when they do not touch."""
+        overlap = BBox(
+            max(self.x1, other.x1),
+            max(self.y1, other.y1),
+            min(self.x2, other.x2),
+            min(self.y2, other.y2),
+        )
+        overlap_area = overlap.area()
+        # Area covered by either box; the overlap would be counted twice otherwise.
+        union_area = self.area() + other.area() - overlap_area
+        if union_area <= 0.0:
+            return 0.0
+        return overlap_area / union_area
+
     def intersection_over_target(self, target):
         """Fraction of `target` area covered by this box (useful for search-hit checks)."""
         target_area = target.area()
@@ -128,6 +143,7 @@ class Action:
     confidence: float | None = None
     reason: str = ""
     target_entities: list[str] = field(default_factory=list)
+    target: str = ""  # zoom only: the object the model is looking for (used by the detector on step 1)
 
 
 @dataclass(frozen=True)
@@ -184,7 +200,8 @@ class AgentState:
 
     @property
     def steps_remaining(self):
-        return max(0, self.step_budget - self.step)
+        """Steps left, counting the current one (on step 1 of 4 this is 4)."""
+        return max(0, self.step_budget - self.step + 1)
 
 
 @dataclass
