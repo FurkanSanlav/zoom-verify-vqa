@@ -89,7 +89,9 @@ def test_no_answer_right_after_rejection():
     low_confidence = dict(ANSWER_A)
     low_confidence["confidence"] = 0.3
     vlm = ScriptedVLM([ZOOM, low_confidence, ZOOM, ANSWER_A])
-    result = run_agent(make_config(5), vlm)
+    cfg = make_config(5)
+    cfg.agent.relook_after_reject = False  # this test checks the block rule itself
+    result = run_agent(cfg, vlm)
     assert "previous answer was rejected" in vlm.prompts[2]
     # The rejection note must also be near the end of the prompt, where the action list is.
     last_lines = vlm.prompts[2].splitlines()[-12:]
@@ -159,3 +161,28 @@ def test_detector_finds_nothing_keeps_model_cell():
     first_zoom = BBox.from_list(result.visited_regions[1])
     assert first_zoom.x1 > 0.5
     assert first_zoom.y1 > 0.5
+
+
+def test_rejected_answer_moves_view_onto_named_objects():
+    """A rejected answer moves the view onto the detector's box, and the next answer is allowed."""
+    low = {"action": "answer", "option": "A", "confidence": 0.5, "target_entities": ["van"]}
+    vlm = ScriptedVLM([{"action": "zoom", "cell": "C3", "target": "cat"}, low, ANSWER_A])
+    result = run_agent(make_config(4), vlm)
+    # C3 first (no cat found), then the van's window after the rejection.
+    relook = BBox.from_list(result.visited_regions[2])
+    assert relook.intersection_over_target(BBox(0.1, 0.1, 0.5, 0.5)) > 0.9
+    actions = []
+    for step in result.steps:
+        actions.append(step["action"])
+    assert actions == ["zoom", "answer", "relook", "answer"]
+    assert "answer is NOT allowed" not in vlm.prompts[2]
+    assert result.vlm_calls == 3
+
+
+def test_rejected_answer_without_detection_blocks_answer():
+    """When the detector finds nothing the old rule stays: the next step must look first."""
+    low = {"action": "answer", "option": "A", "confidence": 0.5, "target_entities": ["cat"]}
+    vlm = ScriptedVLM([{"action": "zoom", "cell": "C3", "target": "cat"}, low, ZOOM, ANSWER_A])
+    result = run_agent(make_config(4), vlm)
+    assert "answer is NOT allowed" in vlm.prompts[2]
+    assert len(result.visited_regions) == 3

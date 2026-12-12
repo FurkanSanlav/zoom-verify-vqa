@@ -16,6 +16,7 @@ from look_closer.types import (
     EvidenceCrop,
     RunResult,
     StepTrace,
+    VLMResponse,
 )
 from look_closer.verifier import EvidenceVerifier
 
@@ -484,6 +485,11 @@ class VisualSearchAgent:
         state.memory.append(f"Step {state.step}: detect('{phrase}') -> {summary}")
         return detections
 
+    def _cell_size(self):
+        """Width of one grid cell with its overlap, as a fraction of the image."""
+        image_cfg = self.cfg.image
+        return (1.0 / image_cfg.grid_size) * (1.0 + 2.0 * image_cfg.cell_overlap)
+
     def _place_first_zoom(self, action, zoom_box, crop):
         """Option D: move the first zoom onto the detector's best match for the named target.
 
@@ -497,10 +503,60 @@ class VisualSearchAgent:
         )
         if not detections:
             return zoom_box, []
-        image_cfg = self.cfg.image
         # Same size as one grid cell with its overlap, so only the position changes.
-        size = (1.0 / image_cfg.grid_size) * (1.0 + 2.0 * image_cfg.cell_overlap)
-        return window_around(detections[0].bbox, size), [detections[0]]
+        return window_around(detections[0].bbox, self._cell_size()), [detections[0]]
+
+    def _relook(self, state, target_entities):
+        """After a rejected answer, move the view onto the objects the answer was about.
+
+        The detector searches the whole image for each named object; the new view is a window
+        around all the best boxes, so a question about two objects shows both. Returns False
+        and keeps the view when the option is off, nothing is found, or nothing would change.
+        """
+        if not self.cfg.agent.relook_after_reject or self.detector is None or not target_entities:
+            return False
+        _, full_crop = self._render_views(state.sample, BBox.full())
+
+        boxes = []
+        for entity in target_entities:
+            detections = self.detector.detect(
+                full_crop, entity, score_threshold=self.cfg.agent.detector_locate_min_score
+            )
+            if detections:
+                boxes.append(detections[0].bbox)
+        if not boxes:
+            return False
+
+        # One box that covers every object found.
+        left, top, right, bottom = 1.0, 1.0, 0.0, 0.0
+        for box in boxes:
+            left = min(left, box.x1)
+            top = min(top, box.y1)
+            right = max(right, box.x2)
+            bottom = max(bottom, box.y2)
+        window = window_around(BBox(left, top, right, bottom), self._cell_size())
+
+        # Looking at the same place again would not help.
+        if window.iou(state.current_region) > 0.9:
+            return False
+
+        state.region_stack.append(window)
+        state.visited_regions.append(window)
+        names = ", ".join(target_entities)
+        state.memory.append(f"Step {state.step}: answer rejected; the detector moved the view onto {names}")
+
+        # No VLM call was made here, so the log entry carries no tokens.
+        found = []
+        for box in boxes:
+            found.append(box.to_list())
+        add_trace(
+            state,
+            "relook",
+            {"bbox": window.to_list(), "entities": target_entities, "boxes": found},
+            "answer rejected; the detector moved the view onto the named objects",
+            VLMResponse(text=""),
+        )
+        return True
 
     def _make_answer(self, state, action, response):
         """Turn an answer action into a FinalAnswer, choosing which confidence to use."""
@@ -599,6 +655,11 @@ class VisualSearchAgent:
                 if decision.should_stop:
                     stop_reason = decision.reason
                     break
+                # Rejected: show a new view, so the next answer is not about the same pixels.
+                if state.step < state.step_budget:
+                    moved = self._relook(state, action.target_entities)
+                    if moved:
+                        last_answer_rejected = False
                 continue
 
             detections = []

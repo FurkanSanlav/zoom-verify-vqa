@@ -44,6 +44,7 @@ agent:
   locate_first: true # step 1 only asks which cell holds the target, then zooms there
   detector_locate: true # step 1: zoom onto the detector's best box for the named target (falls back to the cell)
   detector_locate_min_score: 0.05 # OWLv2 scores are low on small objects; 0.05 kept every hit in the V* check
+  relook_after_reject: true # after a rejected answer, the detector moves the view onto the named objects
 
 data:
   datasets:

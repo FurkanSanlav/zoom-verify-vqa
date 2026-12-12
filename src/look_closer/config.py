@@ -69,6 +69,7 @@ class AgentConfig:
     locate_first: bool = True
     detector_locate: bool = True
     detector_locate_min_score: float = 0.05
+    relook_after_reject: bool = True
 
 
 @dataclass

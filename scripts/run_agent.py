@@ -49,6 +49,11 @@ def main():
         action="store_true",
         help="Ablation: place the first zoom by the model's cell only",
     )
+    parser.add_argument(
+        "--no-relook",
+        action="store_true",
+        help="Ablation: after a rejected answer the model chooses the next view",
+    )
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--output", default=None)
     args = parser.parse_args()
@@ -68,6 +73,8 @@ def main():
         cfg.agent.locate_first = False
     if args.no_detector_locate:
         cfg.agent.detector_locate = False
+    if args.no_relook:
+        cfg.agent.relook_after_reject = False
 
     # The arm name says which settings produced a results file, e.g. agent_k4_nodet.
     arm_parts = [f"agent_k{cfg.agent.step_budget}"]
@@ -83,6 +90,8 @@ def main():
         arm_parts.append("nolocate")
     if not cfg.agent.detector_locate:
         arm_parts.append("nodetloc")
+    if not cfg.agent.relook_after_reject:
+        arm_parts.append("norelook")
     arm_name = "_".join(arm_parts)
 
     samples = load_dataset_split(
