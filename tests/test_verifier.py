@@ -39,7 +39,7 @@ def test_stored_evidence_threshold(state, entities, score, expected):
         detector=StubDetector()
     )
 
-    assert decision.should_stop == expected
+    assert decision.should_stop == (expected and bool(entities))
 
 
 @pytest.mark.parametrize("enabled", [True, False])

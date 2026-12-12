@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from look_closer import image_ops
-from look_closer.agent import format_options, parse_action
+from look_closer.agent import format_options, parse_action, window_around
 from look_closer.cache import DiskResponseCache
 from look_closer.config import load_config
 from look_closer.data import load_dataset_split
@@ -25,6 +25,11 @@ def _build_baseline_prompt(sample: Sample, mode: str) -> str:
         intro = (
             "You are given an overview image followed by 4 quadrant crops (top-left, top-right, "
             "bottom-left, bottom-right) of the same high-resolution image."
+        )
+    elif mode == "oracle_crop":
+        intro = (
+            "You are given a whole-image overview "
+            "followed by a crop of the same image."
         )
     else:
         intro = "Answer the multiple-choice question about this image."
@@ -59,21 +64,54 @@ def run_sample(
             crop = image_ops.crop_region(full_img, q, max_side=crop_max_side)
             uris.append(image_ops.encode_image_jpeg_b64(crop, jpeg_quality))
         visited = [BBox.full().to_list()] + [q.to_list() for q in quads]
+
+    elif mode == "oracle_crop":
+        boxes = sample.gt_bboxes or (
+            [sample.gt_bbox] if sample.gt_bbox else []
+        )
+
+        if not boxes:
+            raise ValueError(f"No GT boxes: {sample.sample_id}")
+
+        union = BBox(
+            min(b.x1 for b in boxes),
+            min(b.y1 for b in boxes),
+            max(b.x2 for b in boxes),
+            max(b.y2 for b in boxes),
+        )
+
+        region = window_around(union, size=0.05)
+
+        overview = image_ops.resize_max_side(full_img, overview_max_side)
+        crop = image_ops.crop_region(full_img, region, max_side=crop_max_side)
+
+        uris = [
+            image_ops.encode_image_jpeg_b64(im, jpeg_quality)
+            for im in (overview, crop)
+        ]
+
+        visited = [BBox.full().to_list(), region.to_list(),]
     else:
         raise ValueError(f"Unsupported baseline mode: {mode}")
 
     prompt = _build_baseline_prompt(sample, mode)
     resp = client.generate(prompt, uris)
     valid_opts = {k.upper() for k in sample.options}
+
     try:
         parsed = parse_action(resp.text, valid_opts)
+
+        if parsed.action != "answer":
+            raise ValueError("Expected an answer action")
+
         pred = (parsed.option or "").upper()
         conf = parsed.confidence
         stop_reason = "single_call_ok"
-    except ValueError:
-        pred = sorted(valid_opts)[0] if valid_opts else ""
+
+    except (ValueError, TypeError):
+        pred = ""
         conf = 0.0
-        stop_reason = "parse_fallback"
+        stop_reason = "invalid_response"
 
     gt = sample.answer.strip().upper()
     return RunResult(
@@ -84,7 +122,7 @@ def run_sample(
         arm=mode,
         prediction=pred,
         ground_truth=gt,
-        correct=(pred == gt),
+        correct=(pred in valid_opts and pred == gt),
         confidence=conf,
         stop_reason=stop_reason,
         vlm_calls=1,
@@ -102,7 +140,7 @@ def run_sample(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run single-pass or fixed-tiling baseline.")
     parser.add_argument("--config", default="configs/default.yaml")
-    parser.add_argument("--mode", choices=["single_pass", "fixed_tiling"], default="single_pass")
+    parser.add_argument("--mode", choices=["single_pass", "fixed_tiling", "oracle_crop"], default="single_pass")
     parser.add_argument("--split", choices=["dev", "test"], default="test")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--output", default=None)
@@ -115,6 +153,14 @@ def main() -> None:
         datasets=cfg.data.datasets,
         limit=args.limit,
     )
+    if args.mode == "oracle_crop":
+        samples = [
+            s for s in samples
+            if s.gt_bboxes or s.gt_bbox is not None
+        ]
+
+        if not samples:
+            raise ValueError("No annotated samples for oracle crop")
     cache = DiskResponseCache(cfg.paths.cache_dir)
     client = OpenAICompatibleVLMClient(cfg.vlm, cache=cache)
 

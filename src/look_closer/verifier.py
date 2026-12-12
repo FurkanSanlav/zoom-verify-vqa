@@ -25,10 +25,9 @@ class EvidenceVerifier:
     Stopping rule (supports single-object AND multi-object / spatial questions):
     1. If `use_confidence_stop` is enabled, require `confidence >= confidence_threshold`.
     2. If `use_detector_verifier` is enabled, require that referenced `target_entities`
-       (or at least one confirmed detection if no explicit list is given) are confirmed
-       across the *accumulated* `state.evidence_crops` (not only the latest crop). 
-       If the VLM proposed `answer()` before calling `detect()`, automatically run the
-       detector on the gathered evidence crops.
+       are confirmed across the *accumulated* `state.evidence_crops` (not only the latest
+       crop). If the VLM proposed `answer()` before calling `detect()`, automatically
+       run the detector on the gathered evidence crops.
     """
 
     def __init__(self, cfg: AgentConfig, detector_threshold: float = 0.25) -> None:
@@ -43,7 +42,7 @@ class EvidenceVerifier:
         confidence: float | None,
         target_entities: list[str],
         detector: BaseDetector | None) -> StopDecision:
-        
+
         if self.cfg.use_confidence_stop:
             conf_val = 0.0 if confidence is None else float(confidence)  # Missing confidence treated as zero
             if conf_val < self.cfg.confidence_threshold:
@@ -55,7 +54,7 @@ class EvidenceVerifier:
                     ),
                     auto_detections=[],
                 )
-                
+
         if not self.cfg.use_detector_verifier:
             return StopDecision(
                 should_stop=True,
@@ -69,27 +68,14 @@ class EvidenceVerifier:
         # Apply the same threshold to stored and newly acquired evidence.
         def confirmed_hit(detections):
             return any(d.score >= self.detector_threshold for d in detections)
-        
+
         entities = [e.strip().lower() for e in target_entities if e.strip()]
         auto_dets = []
 
         if not entities:
-            # No explicit entity list: accept if any prior evidence crop had a confirmed hit.
-            has_any = any(
-                confirmed_hit(v) for v in state.detected_phrases.values()
-            ) or any(
-                confirmed_hit(ev.detections) for ev in state.evidence_crops
-            )
-            
-            if has_any:
-                return StopDecision(
-                    should_stop=True,
-                    reason="verified_accumulated_evidence",
-                    auto_detections=[],
-                )
             return StopDecision(
                 should_stop=False,
-                reason="no_detector_confirmation_yet",
+                reason="missing_target_entities",
                 auto_detections=[],
             )
 
@@ -97,7 +83,7 @@ class EvidenceVerifier:
         for entity in entities:
             if confirmed_hit(state.detected_phrases.get(entity, [])):
                 continue
-            
+
             # Auto-verify across accumulated evidence crops if not already detected.
             confirmed = False
             # Check the most recent evidence crops first.
@@ -107,6 +93,10 @@ class EvidenceVerifier:
                 dets = detector.detect(
                     ev.crop_image, entity, score_threshold=self.detector_threshold
                 )
+                dets = [
+                    d for d in dets
+                    if d.score >= self.detector_threshold
+                ]
                 if dets:
                     ev.detections.extend(dets)
                     state.detected_phrases.setdefault(entity, []).extend(dets)

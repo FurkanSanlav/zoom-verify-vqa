@@ -45,7 +45,7 @@ def test_stratified_split_is_deterministic_and_disjoint():
 
 def test_error_taxonomy_classifies_four_modes():
     """Test error classification using four synthetic failure scenarios."""
-    
+
     # Search: the target box was never visited.
     search_err = {
         "correct": False,
@@ -80,7 +80,7 @@ def test_error_taxonomy_classifies_four_modes():
     }
     assert classify_error(search_err) == "search"
     assert classify_error(perception_err) == "perception"
-    assert classify_error(verifier_err) == "verifier"
+    assert classify_error(verifier_err) == "needs_manual_audit"
     assert classify_error(stopping_err) == "stopping"
 
 
@@ -134,3 +134,18 @@ def test_pareto_frontier():
     assert [r["arm"] for r in pareto_frontier(runs)] == [
         "single_pass", "agent_k4"
     ]
+
+
+@pytest.mark.parametrize("arm", ["single_pass", "fixed_tiling"])
+def test_baseline_error(arm):
+    assert classify_error({
+        "correct": False,
+        "arm": arm,
+    }) == "baseline_error"
+
+
+def test_invalid_response():
+    assert classify_error({
+        "correct": False,
+        "stop_reason": "invalid_response",
+    }) == "invalid_response"

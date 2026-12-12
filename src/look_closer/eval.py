@@ -1,5 +1,5 @@
 """
-Evaluation metrics, cost/Pareto statistics, and 4-category error taxonomy.
+Evaluation metrics, cost/Pareto statistics, and heuristic error taxonomy.
 Pathfinder B owns plotting (accuracy-vs-cost Pareto curves) and manual HR-Bench audits.
 """
 
@@ -24,18 +24,30 @@ def load_results_jsonl(path: str | Path) -> list[dict[str, Any]]:
 
 
 def classify_error(record: dict[str, Any], coverage_threshold = 0.5) -> str:
-    """Classify an incorrect run into one of the 4 error taxonomy buckets.
+    """Assign a heuristic error category to an evaluation record.
 
     Categories:
-    - "correct": prediction matches ground truth
-    - "search": target GT box was never zoomed/covered by any non-full crop
-    - "verifier": detector rejected/missed a correct intermediate or had zero detections
-    - "stopping": stopped early (without zooming) or exhausted budget without confident stop
-    - "perception": target region was visited, yet the VLM misread the answer
-    - "needs_manual_audit": GT bbox unavailable (e.g. HR-Bench) and no obvious stop/tool error
+    - "correct": prediction matches ground truth.
+    - "invalid_response": model returned an invalid answer or action.
+    - "baseline_error": incorrect prediction from a non-agent baseline.
+    - "search": one or more ground truth boxes were insufficiently covered.
+    - "stopping": premature stopping or budget exhaustion.
+    - "perception": target regions were covered, but the prediction was incorrect.
+    - "needs_manual_audit": insufficient evidence for reliable classification,
+      including ambiguous verifier rejections or missing ground truth boxes.
+
+    These categories are heuristic indicators, not definitive causes of failure.
     """
     if record.get("correct"):
         return "correct"
+    if record.get("stop_reason") == "invalid_response":
+        return "invalid_response"
+    if record.get("arm") in (
+        "single_pass",
+        "fixed_tiling",
+        "oracle_crop",
+    ):
+        return "baseline_error"
 
     steps = record.get("steps") or []
     visited = [BBox.from_list(b) for b in record.get("visited_regions", [])]
@@ -43,18 +55,25 @@ def classify_error(record: dict[str, Any], coverage_threshold = 0.5) -> str:
     zoomed_crops = [b for b in visited if b.area() < 0.99]
     stop_reason = str(record.get("stop_reason", ""))
 
+    budget_ended = stop_reason in (
+        "forced_at_budget",
+        "budget_exhausted",
+    )
+
     # Verifier/tool failure: detector was queried or gated an answer and returned empty.
     verifier_rejected = any(
         "unverified_entities" in str(s.get("verifier_note", ""))
         or "no_detector_confirmation" in str(s.get("verifier_note", ""))
+        or "missing_target_entities" in str(s.get("verifier_note", ""))
+        or "detector_unavailable" in str(s.get("verifier_note", ""))
         for s in steps
     )
 
     gt_boxes = record.get("gt_bboxes") or []
-    
+
     if not gt_boxes and record.get("gt_bbox") is not None:
         gt_boxes = [record["gt_bbox"]]
-    
+
     if gt_boxes:
         # Each target must be covered by at least one zoomed crop.
         hit = all(
@@ -65,26 +84,26 @@ def classify_error(record: dict[str, Any], coverage_threshold = 0.5) -> str:
             for box in gt_boxes
         )
         if not hit:
-            if not zoomed_crops and stop_reason != "forced_at_budget":
+            if not zoomed_crops and not budget_ended:
                 return "stopping"
             return "search"
         if verifier_rejected:
-            return "verifier"
-        if stop_reason == "forced_at_budget":
+            return "needs_manual_audit"
+        if budget_ended:
             return "stopping"
         return "perception"
 
     # Without GT boxes (HR-Bench), flag clear structural failures; audit rest manually.
     if verifier_rejected:
-        return "verifier"
-    if not zoomed_crops or stop_reason == "forced_at_budget":
+        return "needs_manual_audit"
+    if not zoomed_crops or budget_ended:
         return "stopping"
     return "needs_manual_audit"
 
 
 def summarize_results(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Compute overall accuracy, per-dataset breakdown, cost metrics, and error counts."""
-    
+
     n = len(records)
     if n == 0:
         return {"count": 0, "accuracy": 0.0}
