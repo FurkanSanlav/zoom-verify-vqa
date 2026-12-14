@@ -240,20 +240,6 @@ for stage in $STAGES; do
         --split "$SPLIT" $(limit_args "$LIMIT")
 
       score "outputs/oracle_crop_$SPLIT.jsonl"
-
-      run diagnostic_nodetloc python scripts/run_agent.py \
-        --config "$CONFIG" --split "$SPLIT" \
-        --step-budget 4 --no-detector-locate \
-        $(limit_args "$LIMIT")
-
-      score "outputs/agent_k4_nodetloc_$SPLIT.jsonl"
-
-      run diagnostic_nodet python scripts/run_agent.py \
-        --config "$CONFIG" --split "$SPLIT" \
-        --step-budget 4 --no-detector \
-        $(limit_args "$LIMIT")
-
-      score "outputs/agent_k4_nodet_$SPLIT.jsonl"
       ;;
     dev)
       # Dev check on the 414 dev questions: what the detector-placed first zoom (option D) adds.

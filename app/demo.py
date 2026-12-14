@@ -203,7 +203,10 @@ def build_demo(config_path: str):
                         ("VLM-guided + verifier", "vlm_guided"),
                         ("Pure VLM", "pure_vlm"),
                     ],
-                    value="pure_vlm",
+
+                    # default method
+                    value="detector_guided",
+
                     label="Search Strategy",
                 )
 

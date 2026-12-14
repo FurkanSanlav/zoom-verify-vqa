@@ -11,9 +11,9 @@ This update builds on the agent and confidence mechanisms merged in PR #4.
 | `scripts/evaluate_detector.py` | Compare OWLv2 at 512 px, 1024 px and original input resolution; report mean IoU and hit rate (IoU >= 0.5), export CSV. |
 | `scripts/run_baseline.py` | Add `oracle_crop`: overview plus a crop enclosing the GT boxes, for annotated samples only. |
 | `scripts/evaluate.py` | Validate matching sample sets before plotting, generate accuracy–token Pareto plots, and support `--gt-only`. Oracle is plotted but excluded from the frontier. |
-| `src/look_closer/eval.py` | Refine heuristic failure categories and flag ambiguous cases for manual audit. |
+| `src/look_closer/eval.py` | Classify search, perception, stopping and verifier failures using GT coverage and intermediate answer traces. Ambiguous cases require manual audit. |
 | `src/look_closer/verifier.py` | Require nonempty target entities and enforce the detector score threshold on both stored and new evidence. Reject when the required detector is unavailable. |
-| `scripts/kaggle_run.sh` | Add the `diagnostics` stage: oracle, K=4 without detector localization, and K=4 without detector. |
+| `scripts/kaggle_run.sh` | Add the `diagnostics` stage for the oracle crop baseline. |
 
 ## Usage
 
@@ -39,7 +39,7 @@ python scripts/evaluate.py --results outputs/single_pass_dev.jsonl outputs/agent
 python scripts/evaluate.py --results outputs/single_pass_dev.jsonl outputs/oracle_crop_dev.jsonl --split dev --plot --gt-only
 ```
 
-Use the same configuration and sample set for all compared runs. Add `--config` or `--limit` as needed. On Kaggle/Linux, run `STAGES="diagnostics" SPLIT=dev bash scripts/kaggle_run.sh` for the diagnostic arms.
+Use the same configuration and sample set for all compared runs. Add `--config` or `--limit` as needed. On Kaggle/Linux, run `STAGES="diagnostics" SPLIT=dev bash scripts/kaggle_run.sh` for the oracle baseline. Use the existing ablations stage for detector ablations.
 
 ## Validation / limitations
 
