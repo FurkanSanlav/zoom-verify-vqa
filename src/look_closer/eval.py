@@ -1,5 +1,5 @@
 """
-Evaluation metrics, cost/Pareto statistics, and 4-category error taxonomy.
+Evaluation metrics, cost/Pareto statistics, and heuristic error taxonomy.
 Pathfinder B owns plotting (accuracy-vs-cost Pareto curves) and manual HR-Bench audits.
 """
 
@@ -23,68 +23,87 @@ def load_results_jsonl(path: str | Path) -> list[dict[str, Any]]:
     return records
 
 
-def classify_error(record: dict[str, Any], coverage_threshold = 0.5) -> str:
-    """Classify an incorrect run into one of the 4 error taxonomy buckets.
+def classify_error(record: dict[str, Any], coverage_threshold=0.5) -> str:
+    """Heuristic failure labels, not proven root causes.
 
-    Categories:
-    - "correct": prediction matches ground truth
-    - "search": target GT box was never zoomed/covered by any non-full crop
-    - "verifier": detector rejected/missed a correct intermediate or had zero detections
-    - "stopping": stopped early (without zooming) or exhausted budget without confident stop
-    - "perception": target region was visited, yet the VLM misread the answer
-    - "needs_manual_audit": GT bbox unavailable (e.g. HR-Bench) and no obvious stop/tool error
+    Correct intermediate answers rejected by a gate are evidence of a possible
+    verifier or stopping failure. Budget exhaustion alone is not a failure type.
+    Without GT boxes or a clear trace signal, manual audit is required.
     """
+
     if record.get("correct"):
         return "correct"
 
-    steps = record.get("steps") or []
-    visited = [BBox.from_list(b) for b in record.get("visited_regions", [])]
-    # Exclude the full image when evaluating targeted search.
-    zoomed_crops = [b for b in visited if b.area() < 0.99]
-    stop_reason = str(record.get("stop_reason", ""))
+    stop_reason = record.get("stop_reason", "")
 
-    # Verifier/tool failure: detector was queried or gated an answer and returned empty.
-    verifier_rejected = any(
-        "unverified_entities" in str(s.get("verifier_note", ""))
-        or "no_detector_confirmation" in str(s.get("verifier_note", ""))
-        for s in steps
-    )
+    if stop_reason == "invalid_response":
+        return "invalid_response"
+
+    if record.get("arm") in ("single_pass", "fixed_tiling", "oracle_crop"):
+        return "baseline_error"
+
+    steps = record.get("steps") or []
+    gt = str(record.get("ground_truth") or "").strip().upper()
+
+    for step in reversed(steps):
+        if step.get("action") != "answer":
+            continue
+
+        note = str(step.get("verifier_note") or "")
+        option = str((step.get("args") or {}).get("option") or "").strip().upper()
+
+        if note == "detector_unavailable":
+            return "verifier"
+
+        if not gt or option != gt:
+            continue
+
+        if note.startswith("unverified_entities:") or note in (
+            "no_detector_confirmation",
+            "no_detector_confirmation_yet",
+        ):
+            return "verifier"
+
+        if note.startswith("confidence ") and " < threshold " in note:
+            return "stopping"
 
     gt_boxes = record.get("gt_bboxes") or []
-    
+
     if not gt_boxes and record.get("gt_bbox") is not None:
         gt_boxes = [record["gt_bbox"]]
-    
-    if gt_boxes:
-        # Each target must be covered by at least one zoomed crop.
-        hit = all(
-            any(
-                crop.intersection_over_target(BBox.from_list(box)) >= coverage_threshold
-                for crop in zoomed_crops
-            )
-            for box in gt_boxes
+
+    if not gt_boxes:
+        return "needs_manual_audit"
+
+    zoomed_crops = [
+        box for region in record.get("visited_regions", [])
+        if (box := BBox.from_list(region)).area() < 0.99
+    ]
+
+    hit = all(
+        any(
+            crop.intersection_over_target(BBox.from_list(box)) >= coverage_threshold
+            for crop in zoomed_crops
         )
-        if not hit:
-            if not zoomed_crops and stop_reason != "forced_at_budget":
-                return "stopping"
-            return "search"
-        if verifier_rejected:
-            return "verifier"
-        if stop_reason == "forced_at_budget":
-            return "stopping"
+        for box in gt_boxes
+    )
+
+    if hit:
         return "perception"
 
-    # Without GT boxes (HR-Bench), flag clear structural failures; audit rest manually.
-    if verifier_rejected:
-        return "verifier"
-    if not zoomed_crops or stop_reason == "forced_at_budget":
+    if not zoomed_crops and stop_reason in (
+        "verified_confidence_and_detector",
+        "accepted_without_detector_gate",
+        "verified_accumulated_evidence",
+    ):
         return "stopping"
-    return "needs_manual_audit"
+
+    return "search"
 
 
 def summarize_results(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Compute overall accuracy, per-dataset breakdown, cost metrics, and error counts."""
-    
+
     n = len(records)
     if n == 0:
         return {"count": 0, "accuracy": 0.0}

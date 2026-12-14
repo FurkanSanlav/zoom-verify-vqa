@@ -7,7 +7,7 @@
 #   STAGES="baseline agent ablations" SPLIT=test bash scripts/kaggle_run.sh
 #
 # Environment overrides:
-#   STAGES       smoke | baseline | agent | ablations | dev | all (default: smoke; all = baseline agent ablations)
+#   STAGES       smoke | baseline | agent | ablations | diagnostics | dev | demo | all (default: smoke; all = baseline agent ablations)
 #   SPLIT        dev | test                                      (default: dev)
 #   LIMIT        max samples per run, empty = all                (default: empty; smoke uses 10)
 #   KS           step budgets for the agent stage                (default: "1 2 4 8")
@@ -66,7 +66,11 @@ if [[ "${SKIP_INSTALL:-0}" != "1" ]]; then
   fi
   log "Installing project (vision extras) and $VLLM_SPEC"
   # vLLM last, so its pins (e.g. huggingface_hub>=2) win over the project's extras.
-  pip install -q -e ".[vision]"
+  if [[ " $STAGES " == *" demo "* ]]; then
+    pip install -q -e ".[vision,demo]"
+  else
+    pip install -q -e ".[vision]"
+  fi
   pip install -q "$VLLM_SPEC"
 fi
 # OWLv2 boxes are only right on transformers versions that undo its square padding.
@@ -85,13 +89,14 @@ fi
 
 # ---------------------------------------------------------------- data
 # Ask the Python config which data folder to use, so the script and the code agree.
-DATA_DIR="$(python -c "import sys; sys.path.insert(0, 'src'); from look_closer.config import load_config; print(load_config('$CONFIG').data.data_dir)")"
-if [[ ! -f "$DATA_DIR/manifest.jsonl" ]]; then
-  log "Preparing full V* Bench + HR-Bench manifest into $DATA_DIR (downloads a few GB)"
-  python scripts/prepare_data.py --all --output "$DATA_DIR" 2>&1 | tail -n 5
+if [[ "$STAGES" != "demo" ]]; then
+  DATA_DIR="$(python -c "import sys; sys.path.insert(0, 'src'); from look_closer.config import load_config; print(load_config('$CONFIG').data.data_dir)")"
+  if [[ ! -f "$DATA_DIR/manifest.jsonl" ]]; then
+    log "Preparing full V* Bench + HR-Bench manifest into $DATA_DIR (downloads a few GB)"
+    python scripts/prepare_data.py --all --output "$DATA_DIR" 2>&1 | tail -n 5
+  fi
+  log "Manifest: $(wc -l < "$DATA_DIR/manifest.jsonl") samples in $DATA_DIR"
 fi
-log "Manifest: $(wc -l < "$DATA_DIR/manifest.jsonl") samples in $DATA_DIR"
-
 # ---------------------------------------------------------------- vLLM server
 VLLM_PID=""
 
@@ -177,6 +182,9 @@ score() { python scripts/evaluate.py --results "$1" 2>&1 | tee -a logs/scores.lo
 # $(limit_args ...) is left unquoted on purpose: with no limit it must add no argument.
 for stage in $STAGES; do
   case "$stage" in
+    demo)
+      python -u app/demo.py --config "$CONFIG" --share
+      ;;
     smoke)
       L="${LIMIT:-10}"
       run smoke_single python scripts/run_baseline.py --config "$CONFIG" --mode single_pass \
@@ -225,6 +233,13 @@ for stage in $STAGES; do
       run ablation_nodetloc python scripts/run_agent.py --config "$CONFIG" --split "$SPLIT" \
         --step-budget 4 --no-detector-locate $(limit_args "$LIMIT")
       score "outputs/agent_k4_nodetloc_$SPLIT.jsonl"
+      ;;
+    diagnostics)
+      run baseline_oracle python scripts/run_baseline.py \
+        --config "$CONFIG" --mode oracle_crop \
+        --split "$SPLIT" $(limit_args "$LIMIT")
+
+      score "outputs/oracle_crop_$SPLIT.jsonl"
       ;;
     dev)
       # Dev check on the 414 dev questions: what the detector-placed first zoom (option D) adds.

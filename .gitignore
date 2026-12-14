@@ -21,6 +21,8 @@ data/
 cache/
 outputs/
 logs/
+/results/
+/experiment_results.tar.gz
 *.jsonl
 *.sqlite
 *.db

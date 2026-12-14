@@ -45,7 +45,7 @@ def test_stratified_split_is_deterministic_and_disjoint():
 
 def test_error_taxonomy_classifies_four_modes():
     """Test error classification using four synthetic failure scenarios."""
-    
+
     # Search: the target box was never visited.
     search_err = {
         "correct": False,
@@ -68,7 +68,14 @@ def test_error_taxonomy_classifies_four_modes():
         "gt_bbox": [0.4, 0.4, 0.5, 0.5],
         "visited_regions": [[0.0, 0.0, 1.0, 1.0], [0.3, 0.3, 0.6, 0.6]],
         "stop_reason": "budget_exhausted",
-        "steps": [{"verifier_note": "unverified_entities:red mug"}],
+        "ground_truth": "B",
+        "steps": [
+            {
+                "action": "answer",
+                "args": {"option": "B"},
+                "verifier_note": "unverified_entities:red mug",
+            }
+        ],
     }
     # Stopping: the agent stopped without ever zooming in.
     stopping_err = {
@@ -117,7 +124,7 @@ def test_summarize_results():
     assert summary["count"] == 2
     assert summary["accuracy"] == pytest.approx(0.5)
     assert summary["mean_vlm_calls"] == 4.0
-    assert summary["error_breakdown"]["stopping"] == 1
+    assert summary["error_breakdown"]["needs_manual_audit"] == 1
 
 
 def test_pareto_frontier():
@@ -134,3 +141,55 @@ def test_pareto_frontier():
     assert [r["arm"] for r in pareto_frontier(runs)] == [
         "single_pass", "agent_k4"
     ]
+
+
+@pytest.mark.parametrize("arm", ["single_pass", "fixed_tiling"])
+def test_baseline_error(arm):
+    assert classify_error({
+        "correct": False,
+        "arm": arm,
+    }) == "baseline_error"
+
+
+def test_invalid_response():
+    assert classify_error({
+        "correct": False,
+        "stop_reason": "invalid_response",
+    }) == "invalid_response"
+
+@pytest.mark.parametrize("option,note,expected", [
+    ("A", "unverified_entities:mug", "perception"),
+    ("B", "unverified_entities:mug", "verifier"),
+    ("B", "confidence 0.20 < threshold 0.70", "stopping"),
+    ("A", "confidence 0.20 < threshold 0.70", "perception"),
+    ("A", "detector_unavailable", "verifier"),
+    ("B", "no_detector_confirmation_yet", "verifier"),
+])
+def test_budget_exhausted_classification(option, note, expected):
+    record = {
+        "correct": False,
+        "ground_truth": "B",
+        "prediction": "A",
+        "gt_bbox": [0.4, 0.4, 0.5, 0.5],
+        "visited_regions": [
+            [0, 0, 1, 1],
+            [0.3, 0.3, 0.6, 0.6],
+        ],
+        "stop_reason": "budget_exhausted",
+        "steps": [
+            {
+                "action": "answer",
+                "args": {"option": option},
+                "verifier_note": note,
+            }
+        ],
+    }
+
+    assert classify_error(record) == expected
+
+
+def test_budget_exhausted_without_gt():
+    assert classify_error({
+        "correct": False,
+        "stop_reason": "budget_exhausted",
+    }) == "needs_manual_audit"
