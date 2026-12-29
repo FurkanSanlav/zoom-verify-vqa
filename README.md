@@ -79,6 +79,14 @@ uv run python scripts/evaluate.py --results outputs/agent_k4.jsonl
 
 To switch from Kaggle `vLLM` to the hosted API fallback, pass `--config configs/api_fallback.yaml`.
 
+## Reproducing the Report (Notebook)
+
+[`notebooks/look_closer.ipynb`](notebooks/look_closer.ipynb) runs top to bottom on Kaggle (GPU T4 x2, internet on): it installs this repository, downloads the benchmarks, runs the baselines, the agent and the ablations on the same test questions, and computes all tables, figures and the API cost estimate. Set `MODE` in its first code cell:
+
+- `replay` (default): runs the real code on all 1,377 test questions with VLM replies from our saved response cache (release `final`), and checks the results against the published ones.
+- `live_sample`: starts vLLM and runs every method live on a stratified sample of 100 test questions.
+- `live_full`: live on the full test set; resumes across Kaggle sessions from the saved artifacts.
+
 ## Team Ownership
 
 - **Furkan (Track A):** `agent.py`, `vlm_client.py`, `cache.py`, `image_ops.py`, `config.py`, Kaggle runner setup, repo & README.
