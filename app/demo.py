@@ -88,7 +88,81 @@ def build_demo(config_path: str):
     vlm = OpenAICompatibleVLMClient(cfg.vlm, cache=cache)
     detector = build_detector(cfg.detector)
 
+    import random
+
+    root = Path(__file__).resolve().parents[1]
+    data_dir = root / cfg.data.data_dir
+
+    candidates = [
+        data_dir / "manifest.jsonl",
+        data_dir / "full" / "manifest.jsonl",
+        data_dir / "smoke" / "manifest.jsonl",
+    ]
+
+    manifest = next(
+        (p for p in candidates if p.is_file()),
+        candidates[0]
+    )
+
+    rows = {}
+
+    if manifest.is_file():
+        with manifest.open(encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    r = json.loads(line)
+                    rows[r["sample_id"]] = r
+
+    featured = {
+        "hr8k_81": "Train Number",
+        "hr4k_528": "Bank Sign",
+        "vstar_0": "Glove Material",
+        "hr4k_84": "Counting Dogs",
+        "hr4k_496": "Suitcase",
+    }
+
+    ids = sorted(rows, key=lambda x: x not in featured)
+
+    choices = [
+        (f"{sid} | {rows[sid]['question']}", sid)
+        for sid in ids
+    ]
+
+    def load_example(sid):
+        r = rows.get(sid)
+
+        image = None
+        fields = [""] * 5
+
+        if r:
+            path = root / r["image_path"]
+
+            if not path.is_file():
+                path = manifest.parent / r["image_path"]
+
+            with Image.open(path) as im:
+                image = im.convert("RGB")
+
+            fields = [
+                r["question"],
+                *[r["options"].get(k, "") for k in "ABCD"]
+            ]
+
+        return (
+            gr.Image(
+                value=image,
+                type="pil",
+                interactive=True
+            ),
+            *[
+                gr.Textbox(value=x, interactive=not r)
+                for x in fields
+            ],
+            "", "{}", None, []
+        )
+
     def run_query(
+        sid : str,
         image: Image.Image | None,
         question: str,
         opt_a: str,
@@ -144,17 +218,32 @@ def build_demo(config_path: str):
                 arm=f"demo_k{run_cfg.agent.step_budget}_{search_mode}",
             )
 
+            confidence_text = (
+                f"{result.confidence:.2%}"
+                if result.confidence is not None
+                else "N/A"
+            )
+
             summary = (
                 f"Strategy: {search_mode}\n"
                 f"Prediction: {result.prediction} — "
                 f"{options.get(result.prediction, '')}\n"
-                f"Confidence: {result.confidence}\n"
+                f"Confidence: {confidence_text}\n"
                 f"Stop reason: {result.stop_reason}\n"
                 f"VLM calls: {result.vlm_calls}\n"
                 f"Input tokens: {result.input_tokens:,}\n"
                 f"Output tokens: {result.output_tokens:,}\n"
                 f"Wall time: {result.wall_time_s:.2f} s"
             )
+
+            if sid in rows:
+                r = rows[sid]
+                key = r["answer"]
+
+                summary += (
+                    f"\nGround truth: {key} — {r['options'][key]}"
+                    f"\nResult: {'✅ Correct' if result.prediction == key else '❌ Incorrect'}"
+                )
 
             gallery = [
                 (
@@ -179,6 +268,47 @@ def build_demo(config_path: str):
 
     with gr.Blocks(title="Look Closer") as demo:
         gr.Markdown("# Look Closer: Budget-Aware Agentic Visual Search")
+
+        example = gr.State("custom")
+        quick = {}
+
+        with gr.Row(equal_height=False):
+            picker = gr.Dropdown(
+                choices=choices,
+                value=None,
+                label="Search benchmark",
+                show_label=False,
+                container=False,
+                filterable=True,
+                scale=6,
+                min_width=320,
+            )
+
+            for sid, title in zip(
+                featured,
+                [
+                    "🚂 Train",
+                    "🏦 Bank",
+                    "🧤 Glove",
+                    "🐕 Dogs",
+                    "🧳 Suitcase",
+                ]
+            ):
+                if sid in rows:
+                    quick[sid] = gr.Button(
+                        title,
+                        size="sm",
+                        scale=0,
+                        min_width=95,
+                    )
+
+            random_btn = gr.Button(
+                "🎲 Random",
+                size="sm",
+                scale=0,
+                min_width=105,
+                interactive=bool(ids),
+            )
 
         with gr.Row():
             img_in = gr.Image(
@@ -221,34 +351,104 @@ def build_demo(config_path: str):
                 )
 
         with gr.Row():
-            out_image = gr.Image(label="Agent Zoom Path")
-            out_summary = gr.Textbox(
-                label="Result Summary",
-                lines=8,
-                interactive=False,
+            out_image = gr.Image(
+                label="Agent Zoom Path",
             )
 
-        out_gallery = gr.Gallery(
-            label="Visited Zoom Regions",
-            columns=3,
-        )
+            with gr.Column():
+                out_summary = gr.Textbox(
+                    label="Result Summary",
+                    lines=9,
+                    interactive=False,
+                )
+
+                out_gallery = gr.Gallery(
+                    label="Visited Zoom Regions",
+                    columns=1,
+                    rows=1,
+                    height=500,
+                    object_fit="contain",
+                )
 
         with gr.Accordion("Detailed JSON Trace", open=False):
             out_trace = gr.Code(language="json")
 
+        fields = [
+            img_in, q_in,
+            opt_a, opt_b, opt_c, opt_d
+        ]
+
+        results = [
+            out_summary,
+            out_trace,
+            out_image,
+            out_gallery,
+        ]
+
+        outputs = [example, picker] + fields + results
+
+        def select(sid, current):
+            if not sid or sid == current:
+                return [gr.skip() for _ in outputs]
+
+            return sid, sid, *load_example(sid)
+
+        def shortcut(sid):
+            return lambda current: select(sid, current)
+
+        for sid, btn in quick.items():
+            btn.click(
+                fn=shortcut(sid),
+                inputs=example,
+                outputs=outputs,
+            )
+
+        picker.input(
+            fn=select,
+            inputs=[picker, example],
+            outputs=outputs,
+        )
+
+        def pick_random(current):
+            pool = [sid for sid in ids if sid != current]
+
+            return select(
+                random.choice(pool) if pool else None,
+                current,
+            )
+
+        random_btn.click(
+            fn=pick_random,
+            inputs=example,
+            outputs=outputs,
+        )
+
+        def custom_image():
+            return (
+                "custom",
+                None,
+                *[
+                    gr.Textbox(value="", interactive=True)
+                    for _ in range(5)
+                ],
+                "", "{}", None, []
+            )
+
+        img_in.input(
+            fn=custom_image,
+            inputs=None,
+            outputs=[example, picker] + fields[1:] + results,
+        )
+
         run_btn.click(
-            run_query,
+            fn=run_query,
             inputs=[
+                example,
                 img_in, q_in,
                 opt_a, opt_b, opt_c, opt_d,
                 k_slider, mode_in,
             ],
-            outputs=[
-                out_summary,
-                out_trace,
-                out_image,
-                out_gallery,
-            ],
+            outputs=results,
         )
 
     return demo
